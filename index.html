@@ -1,0 +1,1163 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>پنل مدیریت و حسابداری آبان کلکتور</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Vazirmatn:wght@300;400;500;600;700;800;900&display=swap"
+    rel="stylesheet"
+  />
+  <link rel="stylesheet" href="styles.css" />
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js" defer></script>
+</head>
+<body>
+  <!-- =====================================================================
+       SECURITY PIN LOCK SCREEN (Default PIN: 1405)
+       ===================================================================== -->
+  <div id="lock-screen" class="lock-screen" aria-label="صفحه قفل امنیتی">
+    <div id="lock-card" class="lock-card">
+      <div class="lock-emblem">
+        <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
+          <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
+          <circle cx="12" cy="16" r="1.4"></circle>
+        </svg>
+      </div>
+      <h1 class="lock-title">پنل مدیریت و حسابداری آبان کلکتور</h1>
+      <p class="lock-subtitle">جهت ورود به سامانه مالی، رمز امنیتی را وارد نمایید</p>
+
+      <div id="pin-dots" class="pin-dots">
+        <span class="pin-dot"></span>
+        <span class="pin-dot"></span>
+        <span class="pin-dot"></span>
+        <span class="pin-dot"></span>
+      </div>
+      <div id="lock-error-msg" class="lock-error-msg"></div>
+
+      <div class="pin-keypad">
+        <button type="button" class="pin-key" data-digit="1">۱</button>
+        <button type="button" class="pin-key" data-digit="2">۲</button>
+        <button type="button" class="pin-key" data-digit="3">۳</button>
+        <button type="button" class="pin-key" data-digit="4">۴</button>
+        <button type="button" class="pin-key" data-digit="5">۵</button>
+        <button type="button" class="pin-key" data-digit="6">۶</button>
+        <button type="button" class="pin-key" data-digit="7">۷</button>
+        <button type="button" class="pin-key" data-digit="8">۸</button>
+        <button type="button" class="pin-key" data-digit="9">۹</button>
+        <button type="button" class="pin-key action-key" data-action="clear">پاکسازی</button>
+        <button type="button" class="pin-key" data-digit="0">۰</button>
+        <button type="button" class="pin-key action-key" data-action="backspace">⌫</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- =====================================================================
+       SUBTLE DEMO MODE TOP BANNER
+       ===================================================================== -->
+  <div id="demo-banner" class="demo-banner hidden">
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+      <circle cx="12" cy="12" r="10"></circle>
+      <line x1="12" y1="8" x2="12" y2="12"></line>
+      <line x1="12" y1="16" x2="12.01" y2="16"></line>
+    </svg>
+    <span id="demo-banner-text">حالت نمایشی - لینک API را در تنظیمات وارد کنید</span>
+    <button type="button" class="demo-banner-btn" id="banner-settings-btn">تنظیمات اتصال</button>
+  </div>
+
+  <!-- =====================================================================
+       MAIN APPLICATION SHELL
+       ===================================================================== -->
+  <div class="app-shell">
+    <!-- Floating Glassmorphic Right Sidebar (Desktop) -->
+    <aside class="sidebar" id="sidebar">
+      <div class="brand-box">
+        <div class="brand-logo">
+          <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+            <path d="M4 10h16M4 14h16M7 6v12M12 6v12M17 6v12"></path>
+          </svg>
+        </div>
+        <div class="brand-text">
+          <h1>آبان کلکتور</h1>
+          <span>سامانه جامع مالی و فروش اتصالات برنجی</span>
+        </div>
+      </div>
+
+      <nav class="nav-list" id="desktop-nav">
+        <div class="nav-active-pill" id="nav-active-pill"></div>
+
+        <button type="button" class="nav-btn active" data-view="dashboard">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <rect x="3" y="3" width="7" height="9" rx="1.5"></rect>
+            <rect x="14" y="3" width="7" height="5" rx="1.5"></rect>
+            <rect x="14" y="12" width="7" height="9" rx="1.5"></rect>
+            <rect x="3" y="16" width="7" height="5" rx="1.5"></rect>
+          </svg>
+          <span>داشبورد فرماندهی</span>
+        </button>
+
+        <button type="button" class="nav-btn" data-view="invoice">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+            <polyline points="14 2 14 8 20 8"></polyline>
+            <line x1="8" y1="13" x2="16" y2="13"></line>
+            <line x1="8" y1="17" x2="13" y2="17"></line>
+          </svg>
+          <span>صدور فاکتور هوشمند</span>
+        </button>
+
+        <button type="button" class="nav-btn" data-view="deliveries">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <rect x="1" y="3" width="15" height="13" rx="1.5"></rect>
+            <polygon points="16 8 20 8 23 11 23 16 16 16 16 8"></polygon>
+            <circle cx="5.5" cy="18.5" r="2.5"></circle>
+            <circle cx="18.5" cy="18.5" r="2.5"></circle>
+          </svg>
+          <span>فاکتورهای مشتریان</span>
+        </button>
+
+        <button type="button" class="nav-btn" data-view="customers">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path>
+            <circle cx="9" cy="7" r="4"></circle>
+            <path d="M23 21v-2a4 4 0 0 0-3-3.87"></path>
+            <path d="M16 3.13a4 4 0 0 1 0 7.75"></path>
+          </svg>
+          <span>دفتر کل و مشتریان</span>
+        </button>
+
+        <button type="button" class="nav-btn" data-view="catalog">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"></path>
+            <line x1="7" y1="7" x2="7.01" y2="7"></line>
+          </svg>
+          <span>مدیریت نرخ‌نامه</span>
+        </button>
+
+        <button type="button" class="nav-btn" data-view="transactions">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline>
+          </svg>
+          <span>گردش حساب و خروجی هلو</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="connection-chip">
+          <div class="status-dot-wrap">
+            <span id="conn-status-dot" class="status-dot"></span>
+            <span id="conn-status-label">متصل به گوگل شیت</span>
+          </div>
+          <button type="button" id="btn-sync-now" class="btn-ghost btn-sm" title="همگام‌سازی مجدد">
+            بروزرسانی
+          </button>
+        </div>
+
+        <div class="sidebar-actions">
+          <button type="button" class="btn btn-ghost btn-sm" id="btn-open-settings">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <circle cx="12" cy="12" r="3"></circle>
+              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+            </svg>
+            <span>تنظیمات اتصال</span>
+          </button>
+
+          <button type="button" class="btn btn-ghost btn-icon" id="btn-lock-app" title="قفل پنل">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
+              <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
+            </svg>
+          </button>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main Workspace Area -->
+    <main class="main-content">
+      <!-- Shared Dynamic Header -->
+      <header class="topbar">
+        <div class="page-heading">
+          <h2 id="current-view-title">داشبورد فرماندهی آبان کلکتور</h2>
+          <p id="current-view-subtitle">نمای لحظه‌ای مطالبات، فروش کلکتورهای برنجی و گردش خزانه</p>
+        </div>
+
+        <div class="topbar-controls">
+          <div class="date-badge">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect>
+              <line x1="16" y1="2" x2="16" y2="6"></line>
+              <line x1="8" y1="2" x2="8" y2="6"></line>
+              <line x1="3" y1="10" x2="21" y2="10"></line>
+            </svg>
+            <span id="today-jalali-label">۱۴۰۵/۰۹/۲۵</span>
+          </div>
+
+          <button type="button" class="btn btn-ghost btn-sm" id="mobile-settings-trigger">
+            تنظیمات اتصال
+          </button>
+          <button type="button" class="btn btn-brass btn-sm" id="quick-new-invoice-btn">
+            + صدور فاکتور جدید
+          </button>
+        </div>
+      </header>
+
+      <!-- Skeleton Shimmer Loader during API fetches -->
+      <div id="skeleton-loader" class="skeleton-overlay">
+        <div class="skeleton-box"></div>
+        <div class="skeleton-box"></div>
+        <div class="skeleton-box"></div>
+        <div class="skeleton-box"></div>
+      </div>
+
+      <!-- =================================================================
+           VIEW 1: EXECUTIVE DASHBOARD (داشبورد فرماندهی)
+           ================================================================= -->
+      <section id="view-dashboard" class="view-section active">
+        <div class="kpi-grid">
+          <div class="glass-card hoverable kpi-card kpi-rose">
+            <div class="kpi-top">
+              <span class="kpi-label">مجموع مطالبات باز</span>
+              <div class="kpi-icon">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <line x1="12" y1="1" x2="12" y2="23"></line>
+                  <path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"></path>
+                </svg>
+              </div>
+            </div>
+            <div>
+              <span class="kpi-value" id="kpi-receivables">۰</span>
+              <span class="kpi-unit">تومان</span>
+            </div>
+            <div class="kpi-sub" id="kpi-receivables-sub">در انتظار تسویه از مشتریان بدهکار</div>
+          </div>
+
+          <div class="glass-card hoverable kpi-card kpi-brass">
+            <div class="kpi-top">
+              <span class="kpi-label">فروش ثبت‌شده</span>
+              <div class="kpi-icon">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <polyline points="23 6 13.5 15.5 8.5 10.5 1 18"></polyline>
+                  <polyline points="17 6 23 6 23 12"></polyline>
+                </svg>
+              </div>
+            </div>
+            <div>
+              <span class="kpi-value" id="kpi-sales">۰</span>
+              <span class="kpi-unit">تومان</span>
+            </div>
+            <div class="kpi-sub" id="kpi-sales-sub">مجموع فاکتورهای قطعی صادر شده</div>
+          </div>
+
+          <div class="glass-card hoverable kpi-card kpi-cyan">
+            <div class="kpi-top">
+              <span class="kpi-label">حفره‌های فروخته‌شده کلکتور</span>
+              <div class="kpi-icon">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <circle cx="12" cy="12" r="9"></circle>
+                  <circle cx="12" cy="12" r="3.5"></circle>
+                </svg>
+              </div>
+            </div>
+            <div>
+              <span class="kpi-value" id="kpi-ports">۰</span>
+              <span class="kpi-unit">حفره</span>
+            </div>
+            <div class="kpi-sub" id="kpi-ports-sub">کلکتورهای ۱ اینچ و ۱¼ اینچ برنجی</div>
+          </div>
+
+          <div class="glass-card hoverable kpi-card kpi-emerald">
+            <div class="kpi-top">
+              <span class="kpi-label">مشتریان فعال</span>
+              <div class="kpi-icon">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path>
+                  <circle cx="9" cy="7" r="4"></circle>
+                </svg>
+              </div>
+            </div>
+            <div>
+              <span class="kpi-value" id="kpi-customers">۰</span>
+              <span class="kpi-unit">طرف حساب</span>
+            </div>
+            <div class="kpi-sub" id="kpi-customers-sub">ثبت شده در دفتر کل آبان کلکتور</div>
+          </div>
+        </div>
+
+        <!-- Interactive Charts -->
+        <div class="charts-grid">
+          <div class="glass-card">
+            <div class="card-header">
+              <h3 class="card-title">
+                <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <line x1="18" y1="20" x2="18" y2="10"></line>
+                  <line x1="12" y1="20" x2="12" y2="4"></line>
+                  <line x1="6" y1="20" x2="6" y2="14"></line>
+                </svg>
+                <span>روند ماهانه فروش و دریافتی خزانه (میلیون تومان)</span>
+              </h3>
+              <span class="badge badge-brass">تحلیل جریان نقدینگی</span>
+            </div>
+            <div class="chart-container">
+              <canvas id="salesFlowChart"></canvas>
+            </div>
+          </div>
+
+          <div class="glass-card">
+            <div class="card-header">
+              <h3 class="card-title">
+                <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <path d="M21.21 15.89A10 10 0 1 1 8 2.83"></path>
+                  <path d="M22 12A10 10 0 0 0 12 2v10z"></path>
+                </svg>
+                <span>مقایسه فروش کلکتور ۱ اینچ و ۱¼ اینچ</span>
+              </h3>
+              <span class="badge badge-cyan">بر حسب حفره</span>
+            </div>
+            <div class="chart-container">
+              <canvas id="collectorCompareChart"></canvas>
+            </div>
+          </div>
+        </div>
+
+        <!-- Top 5 Debtors & Latest 5 Transactions -->
+        <div class="dashboard-lists-grid">
+          <div class="glass-card">
+            <div class="card-header">
+              <h3 class="card-title">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
+                </svg>
+                <span>۵ مشتری دارای بیشترین مانده بدهی</span>
+              </h3>
+              <button type="button" class="btn btn-ghost btn-sm" data-goto="customers">مشاهده همه</button>
+            </div>
+            <div id="top-debtors-list" class="list-stack"></div>
+          </div>
+
+          <div class="glass-card">
+            <div class="card-header">
+              <h3 class="card-title">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <circle cx="12" cy="12" r="10"></circle>
+                  <polyline points="12 6 12 12 16 14"></polyline>
+                </svg>
+                <span>آخرین تراکنش‌های ثبت‌شده</span>
+              </h3>
+              <button type="button" class="btn btn-ghost btn-sm" data-goto="transactions">دفتر روزنامه</button>
+            </div>
+            <div id="latest-transactions-list" class="list-stack"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- =================================================================
+           VIEW 2: SMART INVOICE & PROFORMA BUILDER (صدور فاکتور هوشمند)
+           ================================================================= -->
+      <section id="view-invoice" class="view-section">
+        <div class="invoice-workspace">
+          <!-- Left/Right Editor Column -->
+          <div class="glass-card">
+            <div class="mode-switch-bar" role="tablist">
+              <button type="button" id="mode-btn-final" class="mode-tab active-final">
+                <span>فاکتور قطعی (ثبت در حساب مشتری)</span>
+              </button>
+              <button type="button" id="mode-btn-proforma" class="mode-tab">
+                <span>پیش‌فاکتور (فقط نمایش و چاپ)</span>
+              </button>
+            </div>
+
+            <!-- Customer Selector + Inline Quick Add -->
+            <div class="customer-picker-row">
+              <div class="form-group searchable-select" id="invoice-customer-combobox">
+                <label class="form-label" for="invoice-customer-search">انتخاب طرف حساب / مشتری</label>
+                <input
+                  type="text"
+                  id="invoice-customer-search"
+                  class="input-control brass-focus"
+                  placeholder="جستجوی نام مشتری، کد C-101 یا شماره تماس..."
+                  autocomplete="off"
+                />
+                <div id="invoice-customer-dropdown" class="searchable-dropdown"></div>
+              </div>
+              <button type="button" class="btn btn-cyan" id="btn-inline-add-customer" style="height: 41px;">
+                + مشتری جدید
+              </button>
+            </div>
+
+            <div class="invoice-meta-grid">
+              <div class="form-group">
+                <label class="form-label" for="invoice-number-input">شماره فاکتور / سند</label>
+                <input type="text" id="invoice-number-input" class="input-control" value="1105" />
+              </div>
+              <div class="form-group">
+                <label class="form-label" for="invoice-date-input">تاریخ صدور (شمسی)</label>
+                <input type="text" id="invoice-date-input" class="input-control" placeholder="1405/09/25" />
+              </div>
+            </div>
+
+            <div class="card-header" style="margin-bottom: 10px;">
+              <h3 class="card-title">اقلام فاکتور و محاسبه‌گر هوشمند حفره کلکتور</h3>
+              <button type="button" class="btn btn-brass btn-sm" id="btn-add-invoice-line">
+                + افزودن ردیف کالا
+              </button>
+            </div>
+
+            <div id="invoice-lines-container" class="invoice-lines-container"></div>
+
+            <div class="invoice-extras-grid">
+              <div class="form-group">
+                <label class="form-label" for="invoice-discount-input">تخفیف نقدی / توافقی (تومان)</label>
+                <input type="number" id="invoice-discount-input" class="input-control" value="0" min="0" step="10000" />
+              </div>
+              <div class="form-group">
+                <label class="form-label" for="invoice-shipping-input">هزینه بسته‌بندی و ارسال (تومان)</label>
+                <input type="number" id="invoice-shipping-input" class="input-control" value="0" min="0" step="10000" />
+              </div>
+            </div>
+
+            <div class="form-group" style="margin-bottom: 14px;">
+              <label class="form-label" for="invoice-notes-input">توضیحات فاکتور / شرایط تسویه / شماره بارنامه</label>
+              <input
+                type="text"
+                id="invoice-notes-input"
+                class="input-control"
+                placeholder="مثال: ارسال با باربری وطن - تسویه توافقی"
+              />
+            </div>
+
+            <label style="display: flex; align-items: center; gap: 8px; font-size: 0.84rem; color: var(--text-secondary); margin-bottom: 18px; cursor: pointer;">
+              <input type="checkbox" id="invoice-show-prev-balance" checked style="accent-color: var(--brass-bright); width: 16px; height: 16px;" />
+              <span>نمایش مانده حساب قبلی مشتری و جمع کل نهایی در نسخه چاپی</span>
+            </label>
+
+            <div style="display: flex; flex-wrap: wrap; gap: 10px;">
+              <button type="button" class="btn btn-brass" id="btn-submit-invoice" style="flex: 1;">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                  <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"></path>
+                  <polyline points="17 21 17 13 7 13 7 21"></polyline>
+                  <polyline points="7 3 7 8 15 8"></polyline>
+                </svg>
+                <span id="btn-submit-invoice-label">ثبت قطعی فاکتور در گوگل شیت</span>
+              </button>
+
+              <button type="button" class="btn btn-cyan" id="btn-print-invoice">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <polyline points="6 9 6 2 18 2 18 9"></polyline>
+                  <path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"></path>
+                  <rect x="6" y="14" width="12" height="8"></rect>
+                </svg>
+                <span>چاپ / دانلود PDF</span>
+              </button>
+
+              <button type="button" class="btn btn-ghost" id="btn-reset-invoice" title="پاکسازی فرم">
+                فرم جدید
+              </button>
+            </div>
+          </div>
+
+          <!-- Side-by-Side Live Official Print Preview -->
+          <div class="preview-sticky-wrap">
+            <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px;">
+              <span class="badge badge-brass">پیش‌نمایش زنده نسخه چاپی رسمی (A4 / A5)</span>
+              <button type="button" class="btn btn-ghost btn-sm" id="btn-print-invoice-top">چاپ مستقیم</button>
+            </div>
+            <div id="live-invoice-preview"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- =================================================================
+           VIEW 2.5: CUSTOMER INVOICES & DELIVERY TRACKER (فاکتورهای مشتریان و وضعیت تحویل)
+           ================================================================= -->
+      <section id="view-deliveries" class="view-section">
+        <div class="delivery-summary-grid">
+          <div class="delivery-stat-card">
+            <div>
+              <div style="font-size: 0.8rem; color: var(--text-secondary);">کل فاکتورهای صادر شده</div>
+              <div class="delivery-stat-val" id="deliv-stat-all">۰</div>
+            </div>
+            <span class="badge badge-brass">اسناد فروش</span>
+          </div>
+
+          <div class="delivery-stat-card stat-amber">
+            <div>
+              <div style="font-size: 0.8rem; color: #FCD34D;">در انتظار ارسال / تحویل</div>
+              <div class="delivery-stat-val" id="deliv-stat-pending" style="color: #FCD34D;">۰</div>
+            </div>
+            <span class="badge badge-amber">در انتظار تحویل</span>
+          </div>
+
+          <div class="delivery-stat-card stat-emerald">
+            <div>
+              <div style="font-size: 0.8rem; color: #6EE7B7;">تحویل شده به مشتری</div>
+              <div class="delivery-stat-val" id="deliv-stat-delivered" style="color: #6EE7B7;">۰</div>
+            </div>
+            <span class="badge badge-emerald">تحویل داده شد ✅</span>
+          </div>
+        </div>
+
+        <div class="glass-card">
+          <div class="toolbar-bar">
+            <div class="search-box">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <circle cx="11" cy="11" r="8"></circle>
+                <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+              </svg>
+              <input
+                type="text"
+                id="delivery-search-input"
+                class="input-control"
+                placeholder="جستجوی نام مشتری، کد فاکتور (#1101) یا شرح اقلام و بارنامه..."
+              />
+            </div>
+
+            <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+              <select id="delivery-customer-filter" class="select-control" style="width: auto; min-width: 195px;">
+                <option value="all">همه مشتریان</option>
+              </select>
+
+              <div class="filter-pills" id="delivery-status-pills">
+                <button type="button" class="filter-pill active" data-delivery-filter="all">همه فاکتورها</button>
+                <button type="button" class="filter-pill" data-delivery-filter="pending">در انتظار تحویل</button>
+                <button type="button" class="filter-pill" data-delivery-filter="delivered">تحویل داده شد</button>
+              </div>
+            </div>
+          </div>
+
+          <div id="delivery-invoices-list" class="delivery-invoices-stack"></div>
+        </div>
+      </section>
+
+      <!-- =================================================================
+           VIEW 3: CUSTOMER LEDGER & CRM (دفتر کل و مشتریان)
+           ================================================================= -->
+      <section id="view-customers" class="view-section">
+        <div class="glass-card">
+          <div class="toolbar-bar">
+            <div class="search-box">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <circle cx="11" cy="11" r="8"></circle>
+                <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+              </svg>
+              <input
+                type="text"
+                id="customer-search-input"
+                class="input-control"
+                placeholder="جستجوی نام مشتری، شماره تماس یا کد (مثلاً C-101)..."
+              />
+            </div>
+
+            <div class="filter-pills" id="customer-filter-pills">
+              <button type="button" class="filter-pill active" data-filter="all">همه مشتریان</button>
+              <button type="button" class="filter-pill" data-filter="debtor">بدهکاران</button>
+              <button type="button" class="filter-pill" data-filter="settled">تسویه شده</button>
+            </div>
+
+            <button type="button" class="btn btn-brass" id="btn-open-add-customer">
+              + تعریف مشتری جدید
+            </button>
+          </div>
+
+          <div class="table-responsive">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>کد مشتری</th>
+                  <th>نام مشتری / مجموعه</th>
+                  <th>شماره تماس</th>
+                  <th>مانده بدهی فعلی (تومان)</th>
+                  <th>وضعیت حساب</th>
+                  <th>تاریخ آخرین تراکنش</th>
+                  <th>عملیات سریع</th>
+                </tr>
+              </thead>
+              <tbody id="customers-table-body"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- =================================================================
+           VIEW 4: CATALOG & PRICE MANAGER (مدیریت نرخ‌نامه و محصولات)
+           ================================================================= -->
+      <section id="view-catalog" class="view-section">
+        <!-- Bulk Percentage Adjustment Bar -->
+        <div class="glass-card bulk-adjust-bar">
+          <div>
+            <h3 class="card-title" style="margin-bottom: 4px;">
+              <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <line x1="19" y1="5" x2="5" y2="19"></line>
+                <circle cx="6.5" cy="6.5" r="2.5"></circle>
+                <circle cx="17.5" cy="17.5" r="2.5"></circle>
+              </svg>
+              <span>تغییر درصدی گروهی نرخ‌نامه (بر اساس نوسان شمش برنج)</span>
+            </h3>
+            <p style="font-size: 0.8rem; color: var(--text-secondary);">
+              قیمت‌ها با گرد کردن هوشمند به ۱,۰۰۰ تومان نزدیک بروزرسانی و در گوگل شیت ذخیره می‌شوند.
+            </p>
+          </div>
+
+          <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+            <select id="bulk-target-filter" class="select-control" style="width: auto;">
+              <option value="all">همه اقلام (کلکتور و اتصالات)</option>
+              <option value="حفره">فقط کلکتورها (واحد حفره)</option>
+              <option value="عدد">فقط اتصالات برنجی (واحد عدد)</option>
+            </select>
+
+            <input
+              type="number"
+              id="bulk-percent-input"
+              class="input-control"
+              placeholder="درصد (مثلاً 5 یا -3)"
+              value="5"
+              step="0.5"
+              style="width: 135px;"
+            />
+
+            <button type="button" class="btn btn-cyan" id="btn-apply-bulk-percent">
+              اعمال تغییر درصدی
+            </button>
+
+            <button type="button" class="btn btn-brass" id="btn-open-add-item">
+              + افزودن کالای جدید
+            </button>
+          </div>
+        </div>
+
+        <!-- Product Cards Grid -->
+        <div id="catalog-cards-grid" class="catalog-grid"></div>
+      </section>
+
+      <!-- =================================================================
+           VIEW 5: TRANSACTIONS LOG & HOLOO EXPORT (گردش حساب و خروجی هلو)
+           ================================================================= -->
+      <section id="view-transactions" class="view-section">
+        <div class="glass-card">
+          <div class="toolbar-bar">
+            <div class="search-box">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <circle cx="11" cy="11" r="8"></circle>
+                <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+              </svg>
+              <input
+                type="text"
+                id="tx-search-input"
+                class="input-control"
+                placeholder="جستجو در نام مشتری، شماره فاکتور یا شرح پیگیری..."
+              />
+            </div>
+
+            <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+              <select id="tx-type-filter" class="select-control" style="width: auto;">
+                <option value="all">همه انواع تراکنش</option>
+                <option value="invoice">فاکتور فروش (بدهکار)</option>
+                <option value="payment">دریافت وجه / واریزی (بستانکار)</option>
+              </select>
+
+              <input
+                type="text"
+                id="tx-date-from"
+                class="input-control"
+                placeholder="از تاریخ (مثلاً 1405/07/01)"
+                style="width: 165px;"
+              />
+              <input
+                type="text"
+                id="tx-date-to"
+                class="input-control"
+                placeholder="تا تاریخ (مثلاً 1405/09/30)"
+                style="width: 165px;"
+              />
+
+              <button type="button" class="btn btn-emerald" id="btn-export-holoo-csv">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                  <polyline points="7 10 12 15 17 10"></polyline>
+                  <line x1="12" y1="15" x2="12" y2="3"></line>
+                </svg>
+                <span>خروجی اکسل / CSV استاندارد (هلو)</span>
+              </button>
+            </div>
+          </div>
+
+          <div id="tx-summary-strip" style="display: flex; gap: 16px; flex-wrap: wrap; margin-bottom: 14px; font-size: 0.83rem; color: var(--text-secondary);"></div>
+
+          <div class="table-responsive">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>تاریخ</th>
+                  <th>نام مشتری</th>
+                  <th>نوع تراکنش</th>
+                  <th>مبلغ (تومان)</th>
+                  <th>مانده قبلی</th>
+                  <th>مانده جدید</th>
+                  <th>توضیحات / شماره پیگیری</th>
+                </tr>
+              </thead>
+              <tbody id="transactions-table-body"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- Sticky Mobile Bottom Navigation -->
+    <nav class="mobile-bottom-nav" id="mobile-nav">
+      <button type="button" class="mobile-nav-btn active" data-view="dashboard">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <rect x="3" y="3" width="7" height="9" rx="1.5"></rect>
+          <rect x="14" y="3" width="7" height="5" rx="1.5"></rect>
+          <rect x="14" y="12" width="7" height="9" rx="1.5"></rect>
+          <rect x="3" y="16" width="7" height="5" rx="1.5"></rect>
+        </svg>
+        <span>داشبورد</span>
+      </button>
+      <button type="button" class="mobile-nav-btn" data-view="invoice">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+          <polyline points="14 2 14 8 20 8"></polyline>
+        </svg>
+        <span>صدور فاکتور</span>
+      </button>
+      <button type="button" class="mobile-nav-btn" data-view="deliveries">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <rect x="1" y="3" width="15" height="13" rx="1.5"></rect>
+          <polygon points="16 8 20 8 23 11 23 16 16 16 16 8"></polygon>
+          <circle cx="5.5" cy="18.5" r="2.5"></circle>
+          <circle cx="18.5" cy="18.5" r="2.5"></circle>
+        </svg>
+        <span>فاکتورهای مشتریان</span>
+      </button>
+      <button type="button" class="mobile-nav-btn" data-view="customers">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path>
+          <circle cx="9" cy="7" r="4"></circle>
+        </svg>
+        <span>مشتریان</span>
+      </button>
+      <button type="button" class="mobile-nav-btn" data-view="catalog">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"></path>
+        </svg>
+        <span>نرخ‌نامه</span>
+      </button>
+      <button type="button" class="mobile-nav-btn" data-view="transactions">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline>
+        </svg>
+        <span>گردش حساب</span>
+      </button>
+    </nav>
+  </div>
+
+  <!-- =====================================================================
+       SLIDE-OVER CUSTOMER DETAIL DRAWER (FROM LEFT)
+       ===================================================================== -->
+  <div id="drawer-backdrop" class="drawer-backdrop"></div>
+  <aside id="customer-drawer" class="slide-drawer" aria-label="پرونده مالی مشتری">
+    <div class="drawer-header">
+      <div>
+        <span id="drawer-customer-code" class="badge badge-brass">C-101</span>
+        <h3 id="drawer-customer-name" style="font-size: 1.15rem; font-weight: 800; margin-top: 4px;">نام مشتری</h3>
+        <p id="drawer-customer-phone" style="font-size: 0.82rem; color: var(--text-secondary);"></p>
+      </div>
+      <button type="button" class="btn btn-ghost btn-icon" id="btn-close-drawer" aria-label="بستن">✕</button>
+    </div>
+
+    <div class="drawer-body">
+      <div class="drawer-balance-banner">
+        <div>
+          <span style="font-size: 0.78rem; color: var(--text-secondary);">مانده بدهی فعلی مشتری</span>
+          <div id="drawer-customer-balance" style="font-size: 1.4rem; font-weight: 900; color: var(--brass-bright);">
+            ۰ تومان
+          </div>
+        </div>
+        <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+          <button type="button" class="btn btn-cyan btn-sm" id="btn-copy-statement">
+            کپی صورتحساب متنی
+          </button>
+          <button type="button" class="btn btn-brass btn-sm" id="btn-drawer-new-invoice">
+            صدور فاکتور
+          </button>
+        </div>
+      </div>
+
+      <!-- Quick Record Payment Form -->
+      <form id="drawer-payment-form" class="glass-card" style="padding: 16px;">
+        <h4 class="card-title" style="font-size: 0.94rem; margin-bottom: 12px;">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <polyline points="20 6 9 17 4 12"></polyline>
+          </svg>
+          <span>ثبت واریزی / دریافت وجه سریع</span>
+        </h4>
+        <div style="display: grid; grid-template-columns: 1.2fr 1fr; gap: 10px; margin-bottom: 10px;">
+          <div class="form-group">
+            <label class="form-label" for="payment-amount-input">مبلغ دریافتی (تومان)</label>
+            <input
+              type="number"
+              id="payment-amount-input"
+              class="input-control"
+              placeholder="مثلاً 15000000"
+              required
+              min="1000"
+            />
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="payment-date-input">تاریخ تراکنش</label>
+            <input type="text" id="payment-date-input" class="input-control" required />
+          </div>
+        </div>
+        <div class="form-group" style="margin-bottom: 12px;">
+          <label class="form-label" for="payment-desc-input">توضیحات / شماره پیگیری بانکی یا چک صیادی</label>
+          <input
+            type="text"
+            id="payment-desc-input"
+            class="input-control"
+            placeholder="مثال: واریز پایا بانک ملت - پیگیری 784512"
+            required
+          />
+        </div>
+        <button type="submit" class="btn btn-emerald" style="width: 100%;">
+          ثبت دریافت وجه و کسر از بدهی مشتری
+        </button>
+      </form>
+
+      <!-- Customer Ledger History -->
+      <div>
+        <h4 class="card-title" style="font-size: 0.95rem; margin-bottom: 10px;">
+          ریز گردش حساب مشتری در «گردش حساب و تراکنش‌ها»
+        </h4>
+        <div id="drawer-transactions-list" class="list-stack"></div>
+      </div>
+    </div>
+  </aside>
+
+  <!-- =====================================================================
+       MODAL 1: CONNECTION & SECURITY SETTINGS (تنظیمات اتصال)
+       ===================================================================== -->
+  <div id="settings-modal" class="modal-overlay">
+    <div class="modal-box">
+      <div class="modal-header">
+        <h3 class="card-title">تنظیمات اتصال به گوگل شیت و امنیت پنل</h3>
+        <button type="button" class="btn btn-ghost btn-icon" data-close-modal="settings-modal">✕</button>
+      </div>
+      <form id="settings-form" style="display: flex; flex-direction: column; gap: 14px;">
+        <div class="form-group">
+          <label class="form-label" for="setting-api-url">لینک وب‌اپلیکیشن Google Apps Script (Web App URL)</label>
+          <input
+            type="url"
+            id="setting-api-url"
+            class="input-control"
+            dir="ltr"
+            placeholder="https://script.google.com/macros/s/.../exec"
+          />
+        </div>
+
+        <div class="form-group">
+          <label class="form-label" for="setting-api-key">کلید امنیتی اتصال به گوگل شیت (WEB_API_SECRET)</label>
+          <input
+            type="text"
+            id="setting-api-key"
+            class="input-control"
+            dir="ltr"
+            placeholder="ABAN_2026_SECURE_KEY"
+          />
+        </div>
+
+        <div class="form-group">
+          <label class="form-label" for="setting-pin-code">رمز قفل ورود به پنل (پیش‌فرض: 1405)</label>
+          <input
+            type="text"
+            id="setting-pin-code"
+            class="input-control"
+            dir="ltr"
+            maxlength="8"
+            placeholder="1405"
+          />
+        </div>
+
+        <label style="display: flex; align-items: center; gap: 8px; font-size: 0.84rem; color: var(--text-secondary); cursor: pointer;">
+          <input type="checkbox" id="setting-force-demo" style="accent-color: var(--amber); width: 16px; height: 16px;" />
+          <span>فعال‌سازی اجباری «حالت نمایشی آفلاین» (تست بدون ارسال به گوگل شیت)</span>
+        </label>
+
+        <div style="display: flex; justify-content: space-between; align-items: center; padding-top: 6px;">
+          <button type="button" class="btn btn-danger-ghost btn-sm" id="btn-reset-demo-data">
+            بازنشانی داده‌های نمونه
+          </button>
+          <div style="display: flex; gap: 8px;">
+            <button type="button" class="btn btn-ghost" data-close-modal="settings-modal">انصراف</button>
+            <button type="submit" class="btn btn-brass">ذخیره و اتصال مجدد</button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- =====================================================================
+       MODAL 2: ADD NEW CUSTOMER (تعریف مشتری جدید)
+       ===================================================================== -->
+  <div id="customer-modal" class="modal-overlay">
+    <div class="modal-box">
+      <div class="modal-header">
+        <h3 class="card-title">تعریف مشتری جدید در دفتر کل</h3>
+        <button type="button" class="btn btn-ghost btn-icon" data-close-modal="customer-modal">✕</button>
+      </div>
+      <form id="add-customer-form" style="display: flex; flex-direction: column; gap: 14px;">
+        <div class="form-group">
+          <label class="form-label" for="new-cust-name">نام مشتری / فروشگاه / شرکت</label>
+          <input type="text" id="new-cust-name" class="input-control" required placeholder="مثال: تاسیسات مرکزی البرز" />
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="new-cust-phone">شماره تماس</label>
+          <input type="text" id="new-cust-phone" class="input-control" dir="ltr" placeholder="0912..." required />
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="new-cust-balance">مانده بدهی اولیه / انتقالی (تومان)</label>
+          <input type="number" id="new-cust-balance" class="input-control" value="0" min="0" />
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-ghost" data-close-modal="customer-modal">انصراف</button>
+          <button type="submit" class="btn btn-brass">ثبت مشتری در سامانه</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- =====================================================================
+       MODAL 3: ADD NEW PRODUCT / ITEM (افزودن کالای جدید)
+       ===================================================================== -->
+  <div id="item-modal" class="modal-overlay">
+    <div class="modal-box">
+      <div class="modal-header">
+        <h3 class="card-title">افزودن کالای جدید به لیست اقلام</h3>
+        <button type="button" class="btn btn-ghost btn-icon" data-close-modal="item-modal">✕</button>
+      </div>
+      <form id="add-item-form" style="display: flex; flex-direction: column; gap: 14px;">
+        <div class="form-group">
+          <label class="form-label" for="new-item-name">نام کالا / خدمات برنجی</label>
+          <input type="text" id="new-item-name" class="input-control" required placeholder="مثال: شیر کلکتور برنجی ۱/۲" />
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="new-item-unit">واحد شمارش و فروش</label>
+          <select id="new-item-unit" class="select-control">
+            <option value="عدد">عدد (اتصالات، درپوش، مغزی، مهره ماسوره...)</option>
+            <option value="حفره">حفره (کلکتور شاخه‌ای با محاسبه‌گر شاخه × حفره)</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="new-item-price">قیمت واحد (تومان)</label>
+          <input type="number" id="new-item-price" class="input-control" required min="1000" step="1000" placeholder="مثلاً 135000" />
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-ghost" data-close-modal="item-modal">انصراف</button>
+          <button type="submit" class="btn btn-brass">افزودن به نرخ‌نامه</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- =====================================================================
+       MODAL 4: OFFICIAL INVOICE REPRINT PREVIEW (چاپ مجدد فاکتور رسمی)
+       ===================================================================== -->
+  <div id="reprint-modal" class="modal-overlay">
+    <div class="modal-box modal-wide">
+      <div class="modal-header">
+        <h3 class="card-title">
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <polyline points="6 9 6 2 18 2 18 9"></polyline>
+            <path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"></path>
+            <rect x="6" y="14" width="12" height="8"></rect>
+          </svg>
+          <span id="reprint-modal-title">پیش‌نمایش و چاپ مجدد فاکتور رسمی</span>
+        </h3>
+        <div style="display: flex; align-items: center; gap: 8px;">
+          <button type="button" class="btn btn-brass btn-sm" id="btn-execute-reprint">
+            چاپ / دانلود PDF (A4/A5)
+          </button>
+          <button type="button" class="btn btn-ghost btn-icon" data-close-modal="reprint-modal">✕</button>
+        </div>
+      </div>
+      <div id="reprint-preview-container"></div>
+    </div>
+  </div>
+
+  <!-- =====================================================================
+       FLOATING AI VOICE & TEXT ACCOUNTING ASSISTANT (دستیار هوشمند آبان کلکتور)
+       ===================================================================== -->
+  <button
+    type="button"
+    id="ai-assistant-fab"
+    class="ai-assistant-fab"
+    aria-label="باز کردن دستیار صوتی و متنی حسابداری"
+    title="دستیار صوتی و متنی آبان کلکتور"
+  >
+    <span class="ai-fab-ring"></span>
+    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+      <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"></path>
+      <path d="M19 10v2a7 7 0 0 1-14 0v-2"></path>
+      <line x1="12" y1="19" x2="12" y2="23"></line>
+      <line x1="8" y1="23" x2="16" y2="23"></line>
+    </svg>
+    <span class="ai-fab-label">دستیار هوشمند</span>
+  </button>
+
+  <section id="ai-assistant-panel" class="ai-assistant-panel" aria-label="دستیار هوشمند صوتی و متنی آبان کلکتور">
+    <div class="ai-panel-header">
+      <div class="ai-panel-title-wrap">
+        <div class="ai-panel-avatar">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+            <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"></path>
+            <path d="M19 10v2a7 7 0 0 1-14 0v-2"></path>
+          </svg>
+        </div>
+        <div>
+          <h3>دستیار حسابداری آبان کلکتور</h3>
+          <span>پشتیبانی کامل از ویس فارسی و متن • ثبت آنی در گوگل شیت</span>
+        </div>
+      </div>
+      <div style="display: flex; align-items: center; gap: 6px;">
+        <button
+          type="button"
+          class="btn btn-ghost btn-sm"
+          id="ai-settings-btn"
+          title="تنظیمات کلید Groq API"
+        >
+          ⚙️ تنظیمات Groq
+        </button>
+        <button type="button" class="btn btn-ghost btn-sm" id="ai-clear-chat-btn" title="پاکسازی گفتگو">
+          پاکسازی
+        </button>
+        <button type="button" class="btn btn-ghost btn-icon" id="ai-close-panel-btn" aria-label="بستن">✕</button>
+      </div>
+    </div>
+
+    <!-- Inline Groq API Key Settings Panel -->
+    <div id="ai-settings-panel" class="ai-settings-panel hidden">
+      <div class="ai-settings-head">
+        <strong>⚙️ تنظیمات هوش مصنوعی (Groq API)</strong>
+        <button type="button" class="btn btn-ghost btn-sm" id="ai-close-settings-btn" style="padding: 3px 9px;">
+          بستن
+        </button>
+      </div>
+
+      <div class="ai-key-input-row">
+        <input
+          type="password"
+          id="ai-groq-key-input"
+          class="input-control"
+          dir="ltr"
+          placeholder="gsk_..."
+          autocomplete="off"
+        />
+        <button
+          type="button"
+          id="ai-toggle-key-vis"
+          class="btn btn-ghost btn-icon"
+          title="نمایش / مخفی کردن کلید"
+          aria-label="نمایش یا مخفی کردن کلید"
+        >
+          👁️
+        </button>
+      </div>
+
+      <div class="form-group" style="gap: 5px;">
+        <label class="form-label" for="ai-groq-model-select">انتخاب مدل هوش مصنوعی (با «تست اتصال» خودکار بروز می‌شود)</label>
+        <select id="ai-groq-model-select" class="select-control" dir="ltr" style="padding: 8px 11px; font-size: 0.82rem;">
+          <option value="openai/gpt-oss-20b">openai/gpt-oss-20b</option>
+        </select>
+      </div>
+
+      <div class="form-group" style="gap: 5px;">
+        <label class="form-label" for="ai-groq-model-custom">تغییر دستی نام مدل (اختیاری)</label>
+        <input
+          type="text"
+          id="ai-groq-model-custom"
+          class="input-control"
+          dir="ltr"
+          placeholder="openai/gpt-oss-20b"
+          autocomplete="off"
+          style="padding: 8px 11px; font-size: 0.82rem;"
+        />
+      </div>
+
+      <div class="ai-settings-actions">
+        <button type="button" class="btn btn-brass btn-sm" id="ai-save-groq-key-btn">ذخیره</button>
+        <button type="button" class="btn btn-cyan btn-sm" id="ai-test-groq-key-btn">تست اتصال</button>
+        <button type="button" class="btn btn-danger-ghost btn-sm" id="ai-clear-groq-key-btn">پاک کردن کلید</button>
+      </div>
+
+      <div id="ai-groq-status-msg" class="ai-groq-status-msg hidden"></div>
+
+      <div class="ai-settings-hint">
+        کلید جدید ندارید؟ از
+        <a href="https://console.groq.com/keys" target="_blank" rel="noopener noreferrer">console.groq.com/keys</a>
+        دریافت کنید (این کلید فقط در مرورگر شما ذخیره می‌شود و جدا از کلید گوگل شیت است).
+      </div>
+    </div>
+
+    <div id="ai-chat-messages" class="ai-chat-messages"></div>
+
+    <div id="ai-quick-chips" class="ai-quick-chips"></div>
+
+    <!-- Active Voice Recording Bar -->
+    <div id="ai-recording-bar" class="ai-recording-bar hidden">
+      <div class="ai-rec-indicator">
+        <span class="ai-rec-dot"></span>
+        <span>در حال ضبط صدا...</span>
+        <strong id="ai-record-timer" dir="ltr">۰۰:۰۰</strong>
+      </div>
+      <div style="display: flex; align-items: center; gap: 8px;">
+        <button type="button" class="btn btn-danger-ghost btn-sm" id="ai-cancel-record-btn">انصراف</button>
+        <button type="button" class="btn btn-emerald btn-sm" id="ai-stop-record-btn">توقف و ارسال</button>
+      </div>
+    </div>
+
+    <!-- Text & Mic Input Bar -->
+    <form id="ai-chat-form" class="ai-input-bar">
+      <button
+        type="button"
+        id="ai-mic-btn"
+        class="ai-mic-btn"
+        title="ضبط دستور صوتی فارسی"
+        aria-label="ضبط صوت"
+      >
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+          <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"></path>
+          <path d="M19 10v2a7 7 0 0 1-14 0v-2"></path>
+          <line x1="12" y1="19" x2="12" y2="23"></line>
+        </svg>
+      </button>
+
+      <input
+        type="text"
+        id="ai-text-input"
+        class="input-control ai-text-input"
+        placeholder="دستور حسابداری بنویسید یا میکروفون را بزنید..."
+        autocomplete="off"
+      />
+
+      <button type="submit" class="btn btn-brass ai-send-btn" aria-label="ارسال دستور">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3">
+          <line x1="22" y1="2" x2="11" y2="13"></line>
+          <polygon points="22 2 15 22 11 13 2 9 22 2"></polygon>
+        </svg>
+      </button>
+    </form>
+  </section>
+
+  <!-- Bottom-Left Toast Notifications -->
+  <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+  <!-- Dedicated Print Mount for @media print -->
+  <div id="dedicated-print-mount"></div>
+
+  <script src="js/data.js"></script>
+  <script src="js/api.js"></script>
+  <script src="js/app.js"></script>
+  <script src="js/ai-assistant.js"></script>
+</body>
+</html>
