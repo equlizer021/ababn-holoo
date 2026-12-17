@@ -13,7 +13,7 @@
     },
     invoice: {
       title: 'صدور فاکتور و پیش‌فاکتور هوشمند',
-      subtitle: 'محاسبه‌گر تخصصی شاخه و حفره کلکتور برنجی با پیش‌نمایش چاپی رسمی'
+      subtitle: 'محاسبه‌گر تخصصی تعداد و حفره کلکتور برنجی با پیش‌نمایش چاپی رسمی'
     },
     deliveries: {
       title: 'فاکتورهای مشتریان و وضعیت تحویل',
@@ -859,7 +859,7 @@
                 ? `
               <div class="line-calc-row">
                 <div class="form-group">
-                  <label class="form-label">تعداد شاخه</label>
+                  <label class="form-label">تعداد (عدد)</label>
                   <input
                     type="number"
                     class="input-control line-branches-input"
@@ -869,7 +869,7 @@
                   />
                 </div>
                 <div class="form-group">
-                  <label class="form-label">تعداد حفره هر شاخه (مثلاً ۷)</label>
+                  <label class="form-label">تعداد حفره هر عدد (مثلاً ۷)</label>
                   <input
                     type="number"
                     class="input-control line-ports-input"
@@ -1049,7 +1049,7 @@
     const rowsHtml = calc.computedLines
       .map((line, i) => {
         const detailText = line.isPort
-          ? `${escapeHtml(line.itemName)} <span style="font-size:0.74rem;color:#374151;">(${AbanData.toPersianDigits(line.branches)} شاخه × ${AbanData.toPersianDigits(line.portsPerBranch)} حفره)</span>`
+          ? `${escapeHtml(line.itemName)} <span style="font-size:0.74rem;color:#374151;">(${AbanData.toPersianDigits(line.branches)} عدد × ${AbanData.toPersianDigits(line.portsPerBranch)} حفره)</span>`
           : escapeHtml(line.itemName);
 
         return `
@@ -1091,7 +1091,7 @@
             <thead>
               <tr>
                 <th style="width:38px; text-align:center;">ردیف</th>
-                <th>شرح کالا و مشخصات فنی (شاخه / حفره)</th>
+                <th>شرح کالا و مشخصات فنی (تعداد / حفره)</th>
                 <th style="width:92px; text-align:center;">مقدار کل</th>
                 <th style="width:105px;">فی واحد (تومان)</th>
                 <th style="width:120px;">مبلغ کل (تومان)</th>
@@ -1197,7 +1197,7 @@
 
     const lineSummaries = calc.computedLines.map((l) => {
       if (l.isPort) {
-        return `${l.itemName} (${AbanData.toPersianDigits(l.branches)} شاخه × ${AbanData.toPersianDigits(l.portsPerBranch)} حفره = ${l.effectiveQty} حفره)`;
+        return `${l.itemName} (${AbanData.toPersianDigits(l.branches)} عدد × ${AbanData.toPersianDigits(l.portsPerBranch)} حفره = ${l.effectiveQty} حفره)`;
       }
       return `${l.itemName} (${AbanData.toPersianDigits(l.effectiveQty)} ${l.unit})`;
     });

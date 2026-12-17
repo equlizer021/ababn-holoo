@@ -209,7 +209,7 @@
             holesPerBranch = parsedFallbackQty;
           } else {
             return {
-              error: `برای «${matchedItem['نام کالا / خدمات']}» تعداد شاخه و تعداد حفره هر شاخه مشخص نشده است (مثلاً ۱۰ شاخه ۷ حفره).`
+              error: `برای «${matchedItem['نام کالا / خدمات']}» تعداد (عدد) و تعداد حفره هر عدد مشخص نشده است (مثلاً ۱۰ عدد ۷ حفره).`
             };
           }
           totalQty = branches * holesPerBranch;
@@ -249,7 +249,7 @@
 
       const lineDescriptions = computedLines.map((l) => {
         if (l.isPort) {
-          return `${l.itemName} (${AbanData.toPersianDigits(l.branches)} شاخه × ${AbanData.toPersianDigits(l.holesPerBranch)} حفره = ${l.totalQty} حفره)`;
+          return `${l.itemName} (${AbanData.toPersianDigits(l.branches)} عدد × ${AbanData.toPersianDigits(l.holesPerBranch)} حفره = ${l.totalQty} حفره)`;
         }
         return `${l.itemName} (${AbanData.toPersianDigits(l.totalQty)} ${l.unit})`;
       });
@@ -489,16 +489,43 @@
   // =========================================================================
   // CHAT RENDERING & CONFIRMATION CARDS
   // =========================================================================
+  function normalizePersianColloquial(raw) {
+    let s = String(raw || '').trim();
+    if (!s) return '';
+    // Normalize Arabic letters to Persian
+    s = s.replace(/ي/g, 'ی').replace(/ك/g, 'ک').replace(/ة/g, 'ه');
+    // Convert Persian/Arabic digits to English for consistent parsing
+    if (window.AbanData && typeof AbanData.toEnglishDigits === 'function') {
+      s = AbanData.toEnglishDigits(s);
+    }
+    // Collapse extra spaces & unify common colloquial collector phrasing
+    s = s.replace(/\u200c+/g, '\u200c').replace(/\s+/g, ' ');
+    s = s.replace(/پیش\s*فاکتور/g, 'پیش‌فاکتور');
+    s = s.replace(/(یه|یک)\s*دونه|یدونه/g, '1 عدد');
+    s = s.replace(/شاخه/g, 'عدد');
+    return s.trim();
+  }
+
   function appendUserBubble(text, isVoice = false) {
     const body = $('ai-chat-messages');
     const div = document.createElement('div');
     div.className = 'ai-msg ai-msg-user';
     div.innerHTML = `
       <div class="ai-bubble-user">
-        ${isVoice ? '<span class="ai-voice-tag">🎙️ تبدیل‌شده از ویس</span>' : ''}
+        ${isVoice ? '<span class="ai-voice-tag">🎙️ متن تشخیص‌داده‌شده از ویس</span>' : ''}
         <div>${escapeHtml(text)}</div>
+        ${isVoice ? '<button type="button" class="btn btn-ghost btn-sm ai-edit-transcript-btn" style="margin-top:6px; padding:2px 8px; font-size:0.72rem; min-height:28px;">ویرایش متن و ارسال مجدد</button>' : ''}
       </div>
     `;
+    if (isVoice) {
+      div.querySelector('.ai-edit-transcript-btn')?.addEventListener('click', () => {
+        const input = $('ai-text-input');
+        if (input) {
+          input.value = text;
+          input.focus();
+        }
+      });
+    }
     body.appendChild(div);
     scrollChatToBottom();
   }
@@ -568,7 +595,7 @@
       const linesHtml = plan.lines
         .map((l) => {
           const qtyDetail = l.isPort
-            ? `${AbanData.toPersianDigits(l.branches)} شاخه × ${AbanData.toPersianDigits(l.holesPerBranch)} حفره = ${AbanData.formatNumber(l.totalQty)} حفره`
+            ? `${AbanData.toPersianDigits(l.branches)} عدد × ${AbanData.toPersianDigits(l.holesPerBranch)} حفره = ${AbanData.formatNumber(l.totalQty)} حفره`
             : `${AbanData.formatNumber(l.totalQty)} ${l.unit}`;
           return `
             <div class="ai-line-item">
@@ -926,7 +953,8 @@
 
     try {
       const appState = window.AbanApp ? window.AbanApp.getState() : { customers: [], items: [], transactions: [] };
-      const parsed = await AbanAPI.parseAccountingIntentWithGroq(text, {
+      const normalizedText = normalizePersianColloquial(text);
+      const parsed = await AbanAPI.parseAccountingIntentWithGroq(normalizedText, {
         customers: appState.customers,
         items: appState.items
       });
@@ -1012,7 +1040,13 @@
     }
 
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true
+        }
+      });
       const { mimeType, ext } = pickSupportedMimeType();
       const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
 
@@ -1042,7 +1076,11 @@
         aiState.isBusy = true;
 
         try {
-          const transcript = await AbanAPI.transcribeAudioWithGroq(audioBlob, `voice.${ext}`);
+          const appState = window.AbanApp ? window.AbanApp.getState() : { customers: [], items: [] };
+          const transcript = await AbanAPI.transcribeAudioWithGroq(audioBlob, `voice.${ext}`, {
+            customers: appState.customers || [],
+            items: appState.items || []
+          });
           loader.remove();
           aiState.isBusy = false;
           await handleUserCommand(transcript, { fromVoice: true });
@@ -1053,7 +1091,7 @@
         }
       };
 
-      recorder.start();
+      recorder.start(1000);
       $('ai-chat-form')?.classList.add('hidden');
       $('ai-recording-bar')?.classList.remove('hidden');
       $('ai-mic-btn')?.classList.add('recording');
@@ -1153,7 +1191,7 @@
           <strong>سلام! دستیار صوتی و متنی حسابداری آبان کلکتور آماده است.</strong>
           <div style="margin-top:6px; font-size:0.81rem; color:var(--text-secondary); line-height:1.7;">
             می‌توانید با دکمه میکروفون صحبت کنید یا بنویسید؛ مثلاً:<br/>
-            • «فاکتور برای مهندس رضایی، ۱۰ شاخه ۷ حفره کلکتور یک اینچ و ۲۰ عدد درپوش»<br/>
+            • «فاکتور برای مهندس رضایی، ۱۰ عدد ۷ حفره کلکتور یک اینچ و ۲۰ عدد درپوش»<br/>
             • «واریزی ۱۵ میلیون تومان از پخش پارس با شماره پیگیری ۵۵۴۰»<br/>
             • «قیمت کلکتور یک و یک چهارم اینچ چنده؟»
           </div>

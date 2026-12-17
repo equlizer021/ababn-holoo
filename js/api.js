@@ -14,13 +14,14 @@ window.AbanAPI = (function () {
   const GROQ_CHAT_MODEL_STORAGE_KEY = 'ABAN_GROQ_CHAT_MODEL';
   const GROQ_AUDIO_MODEL_STORAGE_KEY = 'ABAN_GROQ_AUDIO_MODEL';
   const DEFAULT_GROQ_CHAT_MODEL = 'openai/gpt-oss-20b';
-  const DEFAULT_GROQ_AUDIO_MODEL = 'whisper-large-v3-turbo';
+  const DEFAULT_GROQ_AUDIO_MODEL = 'whisper-large-v3';
+  const FALLBACK_GROQ_AUDIO_MODEL = 'whisper-large-v3-turbo';
 
   const GROQ_MODELS_URL = 'https://api.groq.com/openai/v1/models';
   const GROQ_WHISPER_URL = 'https://api.groq.com/openai/v1/audio/transcriptions';
   const GROQ_CHAT_URL = 'https://api.groq.com/openai/v1/chat/completions';
   const GROQ_WHISPER_PROMPT =
-    'حسابداری، کلکتور برنجی، یک اینچ، یک و یک چهارم اینچ، درپوش کلکتور، بالاتنه، تبدیل برنجی، مغزی، دنباله برنجی، مهره ماسوره، حفره، تومان، فاکتور، پیشفاکتور، واریزی';
+    'کلکتور یک اینچ، یک و یک چهارم اینچ، حفره، عدد، درپوش، فاکتور فروش، پیش‌فاکتور، واریزی، تسویه، هلو، آبان کلکتور';
 
   function getGroqApiKey() {
     return localStorage.getItem(GROQ_STORAGE_KEY)?.trim() || '';
@@ -56,6 +57,40 @@ window.AbanAPI = (function () {
 
   function getGroqAudioModel() {
     return localStorage.getItem(GROQ_AUDIO_MODEL_STORAGE_KEY)?.trim() || DEFAULT_GROQ_AUDIO_MODEL;
+  }
+
+  function saveGroqAudioModel(modelId) {
+    const trimmed = String(modelId || '').trim();
+    if (!trimmed) {
+      localStorage.removeItem(GROQ_AUDIO_MODEL_STORAGE_KEY);
+      return DEFAULT_GROQ_AUDIO_MODEL;
+    }
+    localStorage.setItem(GROQ_AUDIO_MODEL_STORAGE_KEY, trimmed);
+    return trimmed;
+  }
+
+  function buildDynamicWhisperPrompt({ customers = [], items = [] } = {}) {
+    const parts = [GROQ_WHISPER_PROMPT];
+    const custNames = customers
+      .map((c) => String(c['نام مشتری'] || '').trim())
+      .filter(Boolean)
+      .slice(0, 12);
+    if (custNames.length > 0) {
+      parts.push(`مشتریان: ${custNames.join('، ')}`);
+    }
+    const itemTokens = items
+      .map((it) => {
+        const name = String(it['نام کالا / خدمات'] || '').trim();
+        const code = String(it['کد کالا'] || '').trim();
+        return code && name ? `${name} (${code})` : name || code;
+      })
+      .filter(Boolean)
+      .slice(0, 12);
+    if (itemTokens.length > 0) {
+      parts.push(`کالاها: ${itemTokens.join('، ')}`);
+    }
+    const combined = parts.join(' | ');
+    return combined.length > 720 ? combined.slice(0, 720) : combined;
   }
 
   const STORAGE_KEYS = {
@@ -704,7 +739,7 @@ window.AbanAPI = (function () {
     };
   }
 
-  async function transcribeAudioWithGroq(audioBlob, filename = 'recording.webm') {
+  async function transcribeAudioWithGroq(audioBlob, filename = 'recording.webm', { customers = [], items = [] } = {}) {
     const key = getGroqApiKey();
     if (!key) {
       throw new Error('GROQ_KEY_MISSING');
@@ -713,47 +748,64 @@ window.AbanAPI = (function () {
       throw new Error('فایل صوتی خالی است. لطفاً مجدداً ضبط کنید.');
     }
 
-    const formData = new FormData();
-    formData.append('file', audioBlob, filename);
-    formData.append('model', getGroqAudioModel());
-    formData.append('language', 'fa');
-    formData.append('prompt', GROQ_WHISPER_PROMPT);
+    const promptText = buildDynamicWhisperPrompt({ customers, items });
+    const primaryModel = getGroqAudioModel();
+    const modelsToTry =
+      primaryModel === FALLBACK_GROQ_AUDIO_MODEL
+        ? [primaryModel]
+        : [primaryModel, FALLBACK_GROQ_AUDIO_MODEL];
 
-    let res;
-    try {
-      res = await fetchWithTimeout(
-        GROQ_WHISPER_URL,
-        {
-          method: 'POST',
-          headers: {
-            Authorization: `Bearer ${key}`
-          },
-          body: formData
-        },
-        25000
-      );
-    } catch (netErr) {
-      throw new Error('عدم ارتباط با سرویس تبدیل صوت به متن (Groq Whisper). اینترنت یا دسترسی شبکه را بررسی کنید.');
-    }
+    let lastErr = null;
+    for (let i = 0; i < modelsToTry.length; i += 1) {
+      const modelId = modelsToTry[i];
+      const formData = new FormData();
+      formData.append('file', audioBlob, filename);
+      formData.append('model', modelId);
+      formData.append('language', 'fa');
+      formData.append('temperature', '0');
+      formData.append('prompt', promptText);
 
-    if (!res.ok) {
-      let detail = '';
+      let res;
       try {
-        const errJson = await res.json();
-        detail = errJson?.error?.message || '';
-      } catch (e) {}
-      if (res.status === 401) {
-        throw new Error('کلید Groq API نامعتبر یا منقضی است (کد 401). لطفاً از آیکون ⚙️ کلید معتبر وارد کنید.');
+        res = await fetchWithTimeout(
+          GROQ_WHISPER_URL,
+          {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${key}`
+            },
+            body: formData
+          },
+          30000
+        );
+      } catch (netErr) {
+        throw new Error('عدم ارتباط با سرویس تبدیل صوت به متن (Groq Whisper). اینترنت یا دسترسی شبکه را بررسی کنید.');
       }
-      throw new Error(`خطا در تبدیل صوت به متن (کد ${res.status})${detail ? ': ' + detail : ''}`);
+
+      if (!res.ok) {
+        let detail = '';
+        try {
+          const errJson = await res.json();
+          detail = errJson?.error?.message || '';
+        } catch (e) {}
+        if (res.status === 401) {
+          throw new Error('کلید Groq API نامعتبر یا منقضی است (کد 401). لطفاً از آیکون ⚙️ کلید معتبر وارد کنید.');
+        }
+        const canFallback = i < modelsToTry.length - 1 && (res.status === 400 || res.status === 404 || res.status === 503);
+        lastErr = new Error(`خطا در تبدیل صوت به متن (کد ${res.status})${detail ? ': ' + detail : ''}`);
+        if (canFallback) continue;
+        throw lastErr;
+      }
+
+      const data = await res.json();
+      const text = String(data?.text || '').trim();
+      if (!text) {
+        throw new Error('صدایی تشخیص داده نشد. لطفاً واضح‌تر صحبت کنید.');
+      }
+      return text;
     }
 
-    const data = await res.json();
-    const text = String(data?.text || '').trim();
-    if (!text) {
-      throw new Error('صدایی تشخیص داده نشد. لطفاً واضح‌تر صحبت کنید.');
-    }
-    return text;
+    throw lastErr || new Error('خطا در تبدیل صوت به متن.');
   }
 
   async function parseAccountingIntentWithGroq(userText, { customers = [], items = [] } = {}) {
@@ -790,7 +842,7 @@ window.AbanAPI = (function () {
       'JSON Schemas:',
       '1) invoice / proforma:',
       '{ "intent": "invoice" | "proforma", "customerCode": "C-101 or empty", "customerName": "string", "lines": [{ "itemCode": "P-101 or empty", "itemName": "string", "branches": number_or_null, "holes_per_branch": number_or_null, "qty": number_or_null, "unit_price_override": number_or_null }], "discount": 0, "shipping": 0, "note": "" }',
-      'Note for items with unit "حفره" (collectors): extract "branches" (تعداد شاخه) and "holes_per_branch" (تعداد حفره هر شاخه, e.g. "۱۰ شاخه ۷ حفره" or "10 تا 7b" -> branches:10, holes_per_branch:7). If user only says total holes (e.g. "۵۰ حفره"), set branches:1, holes_per_branch:50.',
+      'Note for items with unit "حفره" (collectors): extract "branches" (تعداد کلکتور / عدد، همچنین معادل گفتاری «شاخه») and "holes_per_branch" (تعداد حفره هر عدد, e.g. "۱۰ عدد ۷ حفره" or "10 تا 7 حفره" or "۱۰ شاخه ۷ حفره" -> branches:10, holes_per_branch:7). If user only says total holes (e.g. "۵۰ حفره"), set branches:1, holes_per_branch:50.',
       '2) payment:',
       '{ "intent": "payment", "customerCode": "C-101 or empty", "customerName": "string", "amount": number_in_toman, "note": "string" }',
       '3) update_price:',
@@ -878,6 +930,7 @@ window.AbanAPI = (function () {
     getGroqChatModel,
     saveGroqChatModel,
     getGroqAudioModel,
+    saveGroqAudioModel,
     testGroqConnection,
     transcribeAudioWithGroq,
     parseAccountingIntentWithGroq
