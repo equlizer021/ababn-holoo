@@ -2,7 +2,7 @@
 <html lang="fa" dir="rtl">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>پنل مدیریت و حسابداری آبان کلکتور</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -381,7 +381,7 @@
                 />
                 <div id="invoice-customer-dropdown" class="searchable-dropdown"></div>
               </div>
-              <button type="button" class="btn btn-cyan" id="btn-inline-add-customer" style="height: 41px;">
+              <button type="button" class="btn btn-cyan btn-inline-add-customer" id="btn-inline-add-customer">
                 + مشتری جدید
               </button>
             </div>
@@ -514,7 +514,7 @@
             </div>
 
             <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
-              <select id="delivery-customer-filter" class="select-control" style="width: auto; min-width: 195px;">
+              <select id="delivery-customer-filter" class="select-control delivery-customer-filter">
                 <option value="all">همه مشتریان</option>
               </select>
 
@@ -609,11 +609,11 @@
             <input
               type="number"
               id="bulk-percent-input"
-              class="input-control"
+              class="input-control bulk-percent-input"
               placeholder="درصد (مثلاً 5 یا -3)"
               value="5"
               step="0.5"
-              style="width: 135px;"
+              
             />
 
             <button type="button" class="btn btn-cyan" id="btn-apply-bulk-percent">
@@ -659,16 +659,16 @@
               <input
                 type="text"
                 id="tx-date-from"
-                class="input-control"
+                class="input-control tx-date-input"
                 placeholder="از تاریخ (مثلاً 1405/07/01)"
-                style="width: 165px;"
+                
               />
               <input
                 type="text"
                 id="tx-date-to"
-                class="input-control"
+                class="input-control tx-date-input"
                 placeholder="تا تاریخ (مثلاً 1405/09/30)"
-                style="width: 165px;"
+                
               />
 
               <button type="button" class="btn btn-emerald" id="btn-export-holoo-csv">
@@ -793,7 +793,7 @@
           </svg>
           <span>ثبت واریزی / دریافت وجه سریع</span>
         </h4>
-        <div style="display: grid; grid-template-columns: 1.2fr 1fr; gap: 10px; margin-bottom: 10px;">
+        <div class="drawer-payment-grid">
           <div class="form-group">
             <label class="form-label" for="payment-amount-input">مبلغ دریافتی (تومان)</label>
             <input
