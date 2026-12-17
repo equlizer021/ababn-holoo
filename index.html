@@ -194,7 +194,16 @@
             <span id="today-jalali-label">۱۴۰۵/۰۹/۲۵</span>
           </div>
 
-          <button type="button" class="btn btn-ghost btn-sm" id="mobile-settings-trigger">
+          <button type="button" class="btn btn-ghost btn-sm mobile-only-control" id="mobile-sync-trigger" title="همگام‌سازی مجدد">
+            بروزرسانی
+          </button>
+          <button type="button" class="btn btn-ghost btn-icon mobile-only-control" id="mobile-lock-trigger" title="قفل پنل" aria-label="قفل پنل">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="18" height="18">
+              <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
+              <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
+            </svg>
+          </button>
+          <button type="button" class="btn btn-ghost btn-sm mobile-only-control" id="mobile-settings-trigger">
             تنظیمات اتصال
           </button>
           <button type="button" class="btn btn-brass btn-sm" id="quick-new-invoice-btn">
@@ -599,8 +608,8 @@
             </p>
           </div>
 
-          <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
-            <select id="bulk-target-filter" class="select-control" style="width: auto;">
+          <div class="toolbar-actions-wrap">
+            <select id="bulk-target-filter" class="select-control toolbar-auto-select">
               <option value="all">همه اقلام (کلکتور و اتصالات)</option>
               <option value="حفره">فقط کلکتورها (واحد حفره)</option>
               <option value="عدد">فقط اتصالات برنجی (واحد عدد)</option>
@@ -649,8 +658,8 @@
               />
             </div>
 
-            <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
-              <select id="tx-type-filter" class="select-control" style="width: auto;">
+            <div class="toolbar-actions-wrap">
+              <select id="tx-type-filter" class="select-control toolbar-auto-select">
                 <option value="all">همه انواع تراکنش</option>
                 <option value="invoice">فاکتور فروش (بدهکار)</option>
                 <option value="payment">دریافت وجه / واریزی (بستانکار)</option>
@@ -729,7 +738,7 @@
           <circle cx="5.5" cy="18.5" r="2.5"></circle>
           <circle cx="18.5" cy="18.5" r="2.5"></circle>
         </svg>
-        <span>فاکتورهای مشتریان</span>
+        <span>فاکتورها</span>
       </button>
       <button type="button" class="mobile-nav-btn" data-view="customers">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -786,7 +795,7 @@
       </div>
 
       <!-- Quick Record Payment Form -->
-      <form id="drawer-payment-form" class="glass-card" style="padding: 16px;">
+      <form id="drawer-payment-form" class="glass-card drawer-payment-form">
         <h4 class="card-title" style="font-size: 0.94rem; margin-bottom: 12px;">
           <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <polyline points="20 6 9 17 4 12"></polyline>

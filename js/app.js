@@ -269,23 +269,27 @@
       }
     });
 
-    $('btn-lock-app').addEventListener('click', () => {
+    const handleLockApp = () => {
       sessionStorage.removeItem('aban_portal_unlocked');
       state.pinInput = '';
       $('lock-error-msg').textContent = '';
       renderPinDots(false);
       lockScreen.classList.remove('unlocked');
       showToast('پنل با موفقیت قفل شد', 'info');
-    });
+    };
+    $('btn-lock-app')?.addEventListener('click', handleLockApp);
+    $('mobile-lock-trigger')?.addEventListener('click', handleLockApp);
   }
 
   // =========================================================================
   // 2. NAVIGATION & SLIDING ACTIVE INDICATOR PILL
   // =========================================================================
   function updateSidebarPill() {
+    const sidebar = $('sidebar');
+    if (!sidebar || sidebar.offsetParent === null || window.innerWidth <= 1024) return;
     const activeBtn = document.querySelector('#desktop-nav .nav-btn.active');
     const pill = $('nav-active-pill');
-    if (!activeBtn || !pill) return;
+    if (!activeBtn || !pill || activeBtn.offsetHeight === 0) return;
     pill.style.transform = `translateY(${activeBtn.offsetTop}px)`;
     pill.style.height = `${activeBtn.offsetHeight}px`;
   }
@@ -310,6 +314,10 @@
     document.querySelectorAll('.view-section').forEach((sec) => {
       sec.classList.toggle('active', sec.id === `view-${viewId}`);
     });
+
+    if (window.innerWidth <= 1024) {
+      window.scrollTo(0, 0);
+    }
 
     if (viewId === 'dashboard') {
       renderDashboard();
@@ -1078,20 +1086,22 @@
           <div>تلفن: <strong dir="ltr">${AbanData.toPersianDigits(calc.customer ? calc.customer['شماره تماس'] : '—')}</strong></div>
         </div>
 
-        <table class="paper-table">
-          <thead>
-            <tr>
-              <th style="width:38px; text-align:center;">ردیف</th>
-              <th>شرح کالا و مشخصات فنی (شاخه / حفره)</th>
-              <th style="width:92px; text-align:center;">مقدار کل</th>
-              <th style="width:105px;">فی واحد (تومان)</th>
-              <th style="width:120px;">مبلغ کل (تومان)</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${rowsHtml}
-          </tbody>
-        </table>
+        <div class="table-responsive">
+          <table class="paper-table">
+            <thead>
+              <tr>
+                <th style="width:38px; text-align:center;">ردیف</th>
+                <th>شرح کالا و مشخصات فنی (شاخه / حفره)</th>
+                <th style="width:92px; text-align:center;">مقدار کل</th>
+                <th style="width:105px;">فی واحد (تومان)</th>
+                <th style="width:120px;">مبلغ کل (تومان)</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${rowsHtml}
+            </tbody>
+          </table>
+        </div>
 
         <div class="paper-totals-grid">
           <div class="paper-notes">
@@ -1302,20 +1312,22 @@
           <div>تلفن: <strong dir="ltr">${AbanData.toPersianDigits(cust ? cust['شماره تماس'] : '—')}</strong></div>
         </div>
 
-        <table class="paper-table">
-          <thead>
-            <tr>
-              <th style="width:38px; text-align:center;">ردیف</th>
-              <th>شرح کالا / خدمات و مشخصات فنی</th>
-              <th style="width:95px; text-align:center;">مقدار</th>
-              <th style="width:110px;">فی واحد (تومان)</th>
-              <th style="width:125px;">مبلغ (تومان)</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${rowsHtml}
-          </tbody>
-        </table>
+        <div class="table-responsive">
+          <table class="paper-table">
+            <thead>
+              <tr>
+                <th style="width:38px; text-align:center;">ردیف</th>
+                <th>شرح کالا / خدمات و مشخصات فنی</th>
+                <th style="width:95px; text-align:center;">مقدار</th>
+                <th style="width:110px;">فی واحد (تومان)</th>
+                <th style="width:125px;">مبلغ (تومان)</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${rowsHtml}
+            </tbody>
+          </table>
+        </div>
 
         <div class="paper-totals-grid">
           <div class="paper-notes">
@@ -2347,9 +2359,10 @@
 
     window.addEventListener('resize', updateSidebarPill);
 
-    $('btn-sync-now').addEventListener('click', () => loadAllData(true));
-    $('btn-open-settings').addEventListener('click', () => openModal('settings-modal'));
-    $('mobile-settings-trigger').addEventListener('click', () => openModal('settings-modal'));
+    $('btn-sync-now')?.addEventListener('click', () => loadAllData(true));
+    $('mobile-sync-trigger')?.addEventListener('click', () => loadAllData(true));
+    $('btn-open-settings')?.addEventListener('click', () => openModal('settings-modal'));
+    $('mobile-settings-trigger')?.addEventListener('click', () => openModal('settings-modal'));
     $('banner-settings-btn').addEventListener('click', () => openModal('settings-modal'));
 
     document.querySelectorAll('[data-close-modal]').forEach((btn) => {

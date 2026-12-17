@@ -896,7 +896,7 @@
       if (keyInput) {
         keyInput.value = AbanAPI.getGroqApiKey();
         keyInput.type = 'password';
-        setTimeout(() => keyInput.focus(), 60);
+        if (!isTouchOrMobile()) setTimeout(() => keyInput.focus(), 60);
       }
       const sel = $('ai-groq-model-select');
       const currentOptions = sel ? Array.from(sel.options).map((o) => o.value) : [];
@@ -1088,6 +1088,36 @@
   // =========================================================================
   // PANEL CONTROLS & INITIALIZATION
   // =========================================================================
+  function isTouchOrMobile() {
+    return (
+      window.innerWidth <= 768 ||
+      (window.matchMedia && window.matchMedia('(pointer: coarse)').matches)
+    );
+  }
+
+  function updatePanelForVisualViewport() {
+    const panel = $('ai-assistant-panel');
+    if (!panel) return;
+    if (!aiState.isOpen || window.innerWidth > 1024 || !window.visualViewport) {
+      panel.style.height = '';
+      panel.style.maxHeight = '';
+      panel.style.bottom = '';
+      return;
+    }
+    const vv = window.visualViewport;
+    const keyboardInset = Math.max(0, window.innerHeight - vv.height - vv.offsetTop);
+    if (keyboardInset > 80) {
+      // Virtual keyboard is likely open: fit panel neatly above it
+      panel.style.bottom = `${Math.round(keyboardInset + 8)}px`;
+      panel.style.height = `${Math.max(220, Math.round(vv.height - 20))}px`;
+      panel.style.maxHeight = `${Math.max(220, Math.round(vv.height - 20))}px`;
+    } else {
+      panel.style.bottom = '';
+      panel.style.height = '';
+      panel.style.maxHeight = '';
+    }
+  }
+
   function toggleAssistantPanel(forceState) {
     const panel = $('ai-assistant-panel');
     const fab = $('ai-assistant-fab');
@@ -1099,9 +1129,17 @@
     fab.classList.toggle('active', nextOpen);
 
     if (nextOpen) {
-      setTimeout(() => $('ai-text-input')?.focus(), 180);
-    } else if (aiState.isRecording) {
-      stopVoiceRecording(true);
+      updatePanelForVisualViewport();
+      if (!isTouchOrMobile()) {
+        setTimeout(() => $('ai-text-input')?.focus(), 180);
+      }
+    } else {
+      panel.style.height = '';
+      panel.style.maxHeight = '';
+      panel.style.bottom = '';
+      if (aiState.isRecording) {
+        stopVoiceRecording(true);
+      }
     }
   }
 
@@ -1255,6 +1293,12 @@
 
     stopRecBtn?.addEventListener('click', () => stopVoiceRecording(false));
     cancelRecBtn?.addEventListener('click', () => stopVoiceRecording(true));
+
+    if (window.visualViewport) {
+      window.visualViewport.addEventListener('resize', updatePanelForVisualViewport);
+      window.visualViewport.addEventListener('scroll', updatePanelForVisualViewport);
+    }
+    window.addEventListener('resize', updatePanelForVisualViewport);
 
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape' && aiState.isOpen) {
