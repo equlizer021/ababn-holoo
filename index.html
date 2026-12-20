@@ -995,14 +995,14 @@
   </div>
 
   <!-- =====================================================================
-       FLOATING AI VOICE & TEXT ACCOUNTING ASSISTANT (دستیار هوشمند آبان کلکتور)
+       FLOATING AI VOICE & TEXT ACCOUNTING ASSISTANT (عمو حسابدار)
        ===================================================================== -->
   <button
     type="button"
     id="ai-assistant-fab"
     class="ai-assistant-fab"
-    aria-label="باز کردن دستیار صوتی و متنی حسابداری"
-    title="دستیار صوتی و متنی آبان کلکتور"
+    aria-label="باز کردن عمو حسابدار"
+    title="عمو حسابدار — دستیار صوتی و متنی آبان کلکتور"
   >
     <span class="ai-fab-ring"></span>
     <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
@@ -1011,10 +1011,10 @@
       <line x1="12" y1="19" x2="12" y2="23"></line>
       <line x1="8" y1="23" x2="16" y2="23"></line>
     </svg>
-    <span class="ai-fab-label">دستیار هوشمند</span>
+    <span class="ai-fab-label" id="ai-fab-label">عمو حسابدار</span>
   </button>
 
-  <section id="ai-assistant-panel" class="ai-assistant-panel" aria-label="دستیار هوشمند صوتی و متنی آبان کلکتور">
+  <section id="ai-assistant-panel" class="ai-assistant-panel" aria-label="عمو حسابدار — دستیار هوشمند حسابداری">
     <div class="ai-panel-header">
       <div class="ai-panel-title-wrap">
         <div class="ai-panel-avatar">
@@ -1024,18 +1024,35 @@
           </svg>
         </div>
         <div>
-          <h3>دستیار حسابداری آبان کلکتور</h3>
-          <span>پشتیبانی کامل از ویس فارسی و متن • ثبت آنی در گوگل شیت</span>
+          <h3 id="ai-assistant-title">عمو حسابدار</h3>
+          <span>ویس دوطرفه فارسی • محاسبات دقیق • ثبت در گوگل شیت</span>
         </div>
       </div>
-      <div style="display: flex; align-items: center; gap: 6px;">
+      <div style="display: flex; align-items: center; gap: 5px; flex-wrap: wrap;">
+        <button
+          type="button"
+          class="btn btn-ghost btn-sm"
+          id="ai-tts-toggle-btn"
+          title="فعال / غیرفعال کردن پاسخ صوتی (TTS)"
+          aria-pressed="false"
+        >
+          🔇 پاسخ صوتی
+        </button>
+        <button
+          type="button"
+          class="btn btn-danger-ghost btn-sm hidden"
+          id="ai-tts-stop-btn"
+          title="توقف خواندن صوتی"
+        >
+          ⏹ توقف صدا
+        </button>
         <button
           type="button"
           class="btn btn-ghost btn-sm"
           id="ai-settings-btn"
-          title="تنظیمات کلید Groq API"
+          title="تنظیمات دستیار، Groq و Gemini"
         >
-          ⚙️ تنظیمات Groq
+          ⚙️ تنظیمات
         </button>
         <button type="button" class="btn btn-ghost btn-sm" id="ai-clear-chat-btn" title="پاکسازی گفتگو">
           پاکسازی
@@ -1044,14 +1061,42 @@
       </div>
     </div>
 
-    <!-- Inline Groq API Key Settings Panel -->
+    <!-- Due / Overdue Reminders Banner -->
+    <div id="ai-reminders-banner" class="ai-reminders-banner hidden">
+      <span id="ai-reminders-banner-text"></span>
+      <button type="button" class="btn btn-ghost btn-sm" id="ai-open-reminders-btn">مشاهده</button>
+    </div>
+
+    <!-- Inline AI Settings Panel (Nickname, Provider, Groq & Gemini API) -->
     <div id="ai-settings-panel" class="ai-settings-panel hidden">
       <div class="ai-settings-head">
-        <strong>⚙️ تنظیمات هوش مصنوعی (Groq API)</strong>
+        <strong>⚙️ تنظیمات دستیار هوشمند</strong>
         <button type="button" class="btn btn-ghost btn-sm" id="ai-close-settings-btn" style="padding: 3px 9px;">
           بستن
         </button>
       </div>
+
+      <div class="form-group" style="gap: 5px;">
+        <label class="form-label" for="ai-custom-name-input">نام دلخواه دستیار (ذخیره فقط روی این مرورگر)</label>
+        <input
+          type="text"
+          id="ai-custom-name-input"
+          class="input-control"
+          placeholder="عمو حسابدار"
+          autocomplete="off"
+          style="padding: 8px 11px; font-size: 0.84rem;"
+        />
+      </div>
+
+      <div class="form-group" style="gap: 5px;">
+        <label class="form-label" for="ai-provider-select">ارائه‌دهنده هوش مصنوعی</label>
+        <select id="ai-provider-select" class="select-control" style="padding: 8px 11px; font-size: 0.82rem;">
+          <option value="groq">Groq (اصلی) — پشتیبان خودکار Gemini</option>
+          <option value="gemini">Google Gemini (مستقیم)</option>
+        </select>
+      </div>
+
+      <div class="ai-settings-divider">تنظیمات Groq (اصلی + تبدیل ویس Whisper)</div>
 
       <div class="ai-key-input-row">
         <input
@@ -1066,45 +1111,78 @@
           type="button"
           id="ai-toggle-key-vis"
           class="btn btn-ghost btn-icon"
-          title="نمایش / مخفی کردن کلید"
-          aria-label="نمایش یا مخفی کردن کلید"
+          title="نمایش / مخفی کردن کلید Groq"
+          aria-label="نمایش یا مخفی کردن کلید Groq"
         >
           👁️
         </button>
       </div>
 
       <div class="form-group" style="gap: 5px;">
-        <label class="form-label" for="ai-groq-model-select">انتخاب مدل هوش مصنوعی (با «تست اتصال» خودکار بروز می‌شود)</label>
+        <label class="form-label" for="ai-groq-model-select">مدل متنی Groq</label>
         <select id="ai-groq-model-select" class="select-control" dir="ltr" style="padding: 8px 11px; font-size: 0.82rem;">
+          <option value="openai/gpt-oss-120b">openai/gpt-oss-120b</option>
           <option value="openai/gpt-oss-20b">openai/gpt-oss-20b</option>
+          <option value="qwen/qwen3.8-27b">qwen/qwen3.8-27b</option>
         </select>
       </div>
 
       <div class="form-group" style="gap: 5px;">
-        <label class="form-label" for="ai-groq-model-custom">تغییر دستی نام مدل (اختیاری)</label>
+        <label class="form-label" for="ai-groq-model-custom">نام دلخواه مدل Groq (اختیاری)</label>
         <input
           type="text"
           id="ai-groq-model-custom"
           class="input-control"
           dir="ltr"
-          placeholder="openai/gpt-oss-20b"
+          placeholder="openai/gpt-oss-120b"
           autocomplete="off"
           style="padding: 8px 11px; font-size: 0.82rem;"
         />
       </div>
 
+      <div class="ai-settings-divider">Google Gemini API (پشتیبان / اختیاری)</div>
+
+      <div class="ai-key-input-row">
+        <input
+          type="password"
+          id="ai-gemini-key-input"
+          class="input-control"
+          dir="ltr"
+          placeholder="AIza..."
+          autocomplete="off"
+        />
+        <button
+          type="button"
+          id="ai-toggle-gemini-key-vis"
+          class="btn btn-ghost btn-icon"
+          title="نمایش / مخفی کردن کلید Gemini"
+          aria-label="نمایش یا مخفی کردن کلید Gemini"
+        >
+          👁️
+        </button>
+      </div>
+
+      <div class="form-group" style="gap: 5px;">
+        <label class="form-label" for="ai-gemini-model-select">مدل Gemini</label>
+        <select id="ai-gemini-model-select" class="select-control" dir="ltr" style="padding: 8px 11px; font-size: 0.82rem;">
+          <option value="gemini-3.8-flash">gemini-3.8-flash</option>
+          <option value="gemini-3.5-flash-lite">gemini-3.5-flash-lite</option>
+        </select>
+      </div>
+
       <div class="ai-settings-actions">
-        <button type="button" class="btn btn-brass btn-sm" id="ai-save-groq-key-btn">ذخیره</button>
-        <button type="button" class="btn btn-cyan btn-sm" id="ai-test-groq-key-btn">تست اتصال</button>
-        <button type="button" class="btn btn-danger-ghost btn-sm" id="ai-clear-groq-key-btn">پاک کردن کلید</button>
+        <button type="button" class="btn btn-brass btn-sm" id="ai-save-groq-key-btn">ذخیره تنظیمات</button>
+        <button type="button" class="btn btn-cyan btn-sm" id="ai-test-groq-key-btn">تست Groq</button>
+        <button type="button" class="btn btn-danger-ghost btn-sm" id="ai-clear-groq-key-btn">پاک کردن Groq</button>
+        <button type="button" class="btn btn-danger-ghost btn-sm" id="ai-clear-gemini-key-btn">پاک کردن Gemini</button>
       </div>
 
       <div id="ai-groq-status-msg" class="ai-groq-status-msg hidden"></div>
 
       <div class="ai-settings-hint">
-        کلید جدید ندارید؟ از
-        <a href="https://console.groq.com/keys" target="_blank" rel="noopener noreferrer">console.groq.com/keys</a>
-        دریافت کنید (این کلید فقط در مرورگر شما ذخیره می‌شود و جدا از کلید گوگل شیت است).
+        کلیدها و نام دلخواه دستیار فقط در حافظه مرورگر شما (<code>localStorage</code>) ذخیره می‌شوند و به هیچ سرور واسطی ارسال نمی‌گردند.
+        کلید Groq: <a href="https://console.groq.com/keys" target="_blank" rel="noopener noreferrer">console.groq.com/keys</a> |
+        کلید Gemini: <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">aistudio.google.com/apikey</a>
       </div>
     </div>
 

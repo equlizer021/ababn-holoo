@@ -13,7 +13,15 @@ window.AbanAPI = (function () {
   const GROQ_STORAGE_KEY = 'ABAN_GROQ_API_KEY';
   const GROQ_CHAT_MODEL_STORAGE_KEY = 'ABAN_GROQ_CHAT_MODEL';
   const GROQ_AUDIO_MODEL_STORAGE_KEY = 'ABAN_GROQ_AUDIO_MODEL';
-  const DEFAULT_GROQ_CHAT_MODEL = 'openai/gpt-oss-20b';
+  const AI_CUSTOM_NAME_STORAGE_KEY = 'ABAN_AI_CUSTOM_NAME';
+  const AI_PROVIDER_STORAGE_KEY = 'ABAN_AI_PROVIDER';
+  const GEMINI_STORAGE_KEY = 'ABAN_GEMINI_API_KEY';
+  const GEMINI_MODEL_STORAGE_KEY = 'ABAN_GEMINI_MODEL';
+  const DEFAULT_ASSISTANT_NAME = 'عمو حسابدار';
+  const DEFAULT_GROQ_CHAT_MODEL = 'openai/gpt-oss-120b';
+  const GROQ_CURATED_CHAT_MODELS = ['openai/gpt-oss-120b', 'openai/gpt-oss-20b', 'qwen/qwen3.8-27b'];
+  const DEFAULT_GEMINI_MODEL = 'gemini-3.8-flash';
+  const GEMINI_MODELS = ['gemini-3.8-flash', 'gemini-3.5-flash-lite'];
   const DEFAULT_GROQ_AUDIO_MODEL = 'whisper-large-v3';
   const FALLBACK_GROQ_AUDIO_MODEL = 'whisper-large-v3-turbo';
 
@@ -21,7 +29,7 @@ window.AbanAPI = (function () {
   const GROQ_WHISPER_URL = 'https://api.groq.com/openai/v1/audio/transcriptions';
   const GROQ_CHAT_URL = 'https://api.groq.com/openai/v1/chat/completions';
   const GROQ_WHISPER_PROMPT =
-    'کلکتور یک اینچ، یک و یک چهارم اینچ، حفره، عدد، درپوش، فاکتور فروش، پیش‌فاکتور، واریزی، تسویه، هلو، آبان کلکتور';
+    'کلکتور، کلکتور یک اینچ، کلکتور یک و یک چهارم اینچ، پنج بی، هفت بی، ده حفره، ۵ حفره، ۷ حفره، ۱۰ حفره، حفره، عدد، درپوش، فاکتور فروش، پیش‌فاکتور، واریزی، تسویه، هلو، آبان کلکتور';
 
   function getGroqApiKey() {
     return localStorage.getItem(GROQ_STORAGE_KEY)?.trim() || '';
@@ -66,6 +74,63 @@ window.AbanAPI = (function () {
       return DEFAULT_GROQ_AUDIO_MODEL;
     }
     localStorage.setItem(GROQ_AUDIO_MODEL_STORAGE_KEY, trimmed);
+    return trimmed;
+  }
+
+  function getAssistantName() {
+    return localStorage.getItem(AI_CUSTOM_NAME_STORAGE_KEY)?.trim() || DEFAULT_ASSISTANT_NAME;
+  }
+
+  function saveAssistantName(name) {
+    const trimmed = String(name || '').trim();
+    if (!trimmed) {
+      localStorage.removeItem(AI_CUSTOM_NAME_STORAGE_KEY);
+      return DEFAULT_ASSISTANT_NAME;
+    }
+    localStorage.setItem(AI_CUSTOM_NAME_STORAGE_KEY, trimmed);
+    return trimmed;
+  }
+
+  function getAiProvider() {
+    const p = localStorage.getItem(AI_PROVIDER_STORAGE_KEY)?.trim();
+    return p === 'gemini' ? 'gemini' : 'groq';
+  }
+
+  function saveAiProvider(provider) {
+    const clean = provider === 'gemini' ? 'gemini' : 'groq';
+    localStorage.setItem(AI_PROVIDER_STORAGE_KEY, clean);
+    return clean;
+  }
+
+  function getGeminiApiKey() {
+    return localStorage.getItem(GEMINI_STORAGE_KEY)?.trim() || '';
+  }
+
+  function saveGeminiApiKey(rawKey) {
+    const trimmed = String(rawKey || '').trim();
+    if (!trimmed) {
+      localStorage.removeItem(GEMINI_STORAGE_KEY);
+      return '';
+    }
+    localStorage.setItem(GEMINI_STORAGE_KEY, trimmed);
+    return trimmed;
+  }
+
+  function clearGeminiApiKey() {
+    localStorage.removeItem(GEMINI_STORAGE_KEY);
+  }
+
+  function getGeminiModel() {
+    return localStorage.getItem(GEMINI_MODEL_STORAGE_KEY)?.trim() || DEFAULT_GEMINI_MODEL;
+  }
+
+  function saveGeminiModel(modelId) {
+    const trimmed = String(modelId || '').trim();
+    if (!trimmed) {
+      localStorage.removeItem(GEMINI_MODEL_STORAGE_KEY);
+      return DEFAULT_GEMINI_MODEL;
+    }
+    localStorage.setItem(GEMINI_MODEL_STORAGE_KEY, trimmed);
     return trimmed;
   }
 
@@ -808,16 +873,8 @@ window.AbanAPI = (function () {
     throw lastErr || new Error('خطا در تبدیل صوت به متن.');
   }
 
-  async function parseAccountingIntentWithGroq(userText, { customers = [], items = [] } = {}) {
-    const key = getGroqApiKey();
-    if (!key) {
-      throw new Error('GROQ_KEY_MISSING');
-    }
-    const cleanInput = String(userText || '').trim();
-    if (!cleanInput) {
-      throw new Error('متن دستور خالی است.');
-    }
-
+  function buildAccountingSystemPrompt({ customers = [], items = [] } = {}) {
+    const assistantName = getAssistantName();
     const compactCustomers = customers.map((c) => ({
       code: c['کد مشتری'],
       name: c['نام مشتری'],
@@ -832,17 +889,23 @@ window.AbanAPI = (function () {
       price: AbanData.parseAmount(it['قیمت واحد (تومان)'])
     }));
 
-    const systemPrompt = [
-      'You are the Persian accounting intent parser for "آبان کلکتور" (Aban Collector - brass manifolds & fittings).',
-      'Return ONLY a valid JSON object matching the schema below. Never compute final invoice sums or balances—only extract structured fields accurately.',
+    return [
+      `You are "${assistantName}", a sharp, friendly Persian accounting assistant for "آبان کلکتور" (brass manifolds & plumbing fittings).`,
+      'Return ONLY a valid JSON object matching the schema below. Never compute final invoice sums, balances, or audit math yourself—only extract structured fields accurately.',
       'Convert Persian spoken amounts to integer Toman numbers (e.g. "۱۵ میلیون" -> 15000000, "۲۲۰ هزار" -> 220000, "۲ و نیم میلیون" -> 2500000).',
       'Always match customerCode/itemCode from the live database when possible.',
-      'Allowed intents: "invoice", "proforma", "payment", "update_price", "add_customer", "add_item", "query".',
+      'Allowed intents: "invoice", "proforma", "payment", "update_price", "add_customer", "add_item", "audit_ledger", "daily_briefing", "customer_ledger", "add_reminder", "list_reminders", "complete_reminder", "query".',
       '',
       'JSON Schemas:',
       '1) invoice / proforma:',
       '{ "intent": "invoice" | "proforma", "customerCode": "C-101 or empty", "customerName": "string", "lines": [{ "itemCode": "P-101 or empty", "itemName": "string", "branches": number_or_null, "holes_per_branch": number_or_null, "qty": number_or_null, "unit_price_override": number_or_null }], "discount": 0, "shipping": 0, "note": "" }',
-      'Note for items with unit "حفره" (collectors): extract "branches" (تعداد کلکتور / عدد، همچنین معادل گفتاری «شاخه») and "holes_per_branch" (تعداد حفره هر عدد, e.g. "۱۰ عدد ۷ حفره" or "10 تا 7 حفره" or "۱۰ شاخه ۷ حفره" -> branches:10, holes_per_branch:7). If user only says total holes (e.g. "۵۰ حفره"), set branches:1, holes_per_branch:50.',
+      'Note for items with unit "حفره" (collectors): extract "branches" (تعداد عدد کلکتور — NOT the hole count!) and "holes_per_branch" (تعداد حفره هر عدد کلکتور). CRITICAL: "<N>b" / "<N> بی" (e.g. "5b", "پنج بی", "۷ بی") ALWAYS means holes_per_branch=N, NEVER branches=N!',
+      'Collector few-shot examples (follow EXACTLY):',
+      '- "کلکتور ده حفره یک اینچ" => { "itemCode": "P-101", "itemName": "کلکتور یک اینچ", "branches": 1, "holes_per_branch": 10 } (totalHoles=10)',
+      '- "کلکتور یک اینچ پنج بی" or "کلکتورک یک اینچ 5b" => { "itemCode": "P-101", "itemName": "کلکتور یک اینچ", "branches": 1, "holes_per_branch": 5 } (totalHoles=5, NOT branches=5!)',
+      '- "دو تا کلکتور یک و ربع هفت بی" => { "itemCode": "P-102", "itemName": "کلکتور یک و یک چهارم اینچ", "branches": 2, "holes_per_branch": 7 } (totalHoles=14)',
+      '- "۱۰ عدد ۷ حفره کلکتور یک اینچ" => { "itemCode": "P-101", "itemName": "کلکتور یک اینچ", "branches": 10, "holes_per_branch": 7 } (totalHoles=70)',
+      '- If size (1" vs 1 1/4") or hole count is ambiguous/missing, do NOT guess or default—set holes_per_branch to null so the app asks briefly for clarification.',
       '2) payment:',
       '{ "intent": "payment", "customerCode": "C-101 or empty", "customerName": "string", "amount": number_in_toman, "note": "string" }',
       '3) update_price:',
@@ -851,12 +914,48 @@ window.AbanAPI = (function () {
       '{ "intent": "add_customer", "name": "string", "phone": "string", "initial_balance": number_in_toman_default_0 }',
       '5) add_item:',
       '{ "intent": "add_item", "name": "string", "unit": "حفره" | "عدد", "price": number_in_toman }',
-      '6) query (read-only questions like price lookup, customer debt, top debtors, general summary):',
+      '6) audit_ledger (مغایرت‌گیری حساب / بررسی خطاها و فاکتورهای تکراری):',
+      '{ "intent": "audit_ledger" }',
+      '7) daily_briefing (گزارش امروز / خلاصه صبحگاهی / وضعیت حساب‌ها):',
+      '{ "intent": "daily_briefing" }',
+      '8) customer_ledger (مانده و سابقه فاکتورها و واریزی‌های یک مشتری مشخص):',
+      '{ "intent": "customer_ledger", "customerCode": "C-101 or empty", "customerName": "string" }',
+      '9) add_reminder (یادآوری و پیگیری، مثل "سه روز دیگه یادم بنداز پیگیری پیش‌فاکتور رحیمی"):',
+      '{ "intent": "add_reminder", "title": "string", "days_from_now": number_default_1, "customerName": "string" }',
+      '10) list_reminders (لیست یادآوری‌ها / پیگیری‌های باز):',
+      '{ "intent": "list_reminders" }',
+      '11) complete_reminder (انجام شدن / بستن یادآوری):',
+      '{ "intent": "complete_reminder", "query": "string" }',
+      '12) query (read-only questions like price lookup, top debtors, general summary):',
       '{ "intent": "query", "query_type": "price" | "customer_balance" | "debtors" | "summary" | "general", "customerCode": "", "customerName": "", "itemCode": "", "itemName": "", "reply_fa": "short helpful Persian reply if general" }',
       '',
       `LIVE_CUSTOMERS: ${JSON.stringify(compactCustomers)}`,
       `LIVE_ITEMS: ${JSON.stringify(compactItems)}`
     ].join('\n');
+  }
+
+  function extractJsonObject(rawText) {
+    const cleaned = String(rawText || '').trim().replace(/^```json\s*/i, '').replace(/```\s*$/, '').trim();
+    try {
+      return JSON.parse(cleaned);
+    } catch (e) {
+      const m = cleaned.match(/\{[\s\S]*\}/);
+      if (m) return JSON.parse(m[0]);
+      throw new Error('فرمت پاسخ هوش مصنوعی قابل پردازش نبود. لطفاً دستور را واضح‌تر بنویسید.');
+    }
+  }
+
+  async function parseAccountingIntentWithGroq(userText, { customers = [], items = [] } = {}) {
+    const key = getGroqApiKey();
+    if (!key) {
+      throw new Error('GROQ_KEY_MISSING');
+    }
+    const cleanInput = String(userText || '').trim();
+    if (!cleanInput) {
+      throw new Error('متن دستور خالی است.');
+    }
+
+    const systemPrompt = buildAccountingSystemPrompt({ customers, items });
 
     let res;
     try {
@@ -881,7 +980,9 @@ window.AbanAPI = (function () {
         25000
       );
     } catch (netErr) {
-      throw new Error('عدم ارتباط با هوش مصنوعی تحلیل دستور (Groq API). اتصال اینترنت خود را بررسی کنید.');
+      const err = new Error('عدم ارتباط با هوش مصنوعی تحلیل دستور (Groq API). اتصال اینترنت خود را بررسی کنید.');
+      err.isNetworkError = true;
+      throw err;
     }
 
     if (!res.ok) {
@@ -893,19 +994,94 @@ window.AbanAPI = (function () {
       if (res.status === 401) {
         throw new Error('کلید Groq API نامعتبر یا منقضی است (کد 401). لطفاً از آیکون ⚙️ کلید معتبر وارد کنید.');
       }
-      throw new Error(`خطای سرویس هوش مصنوعی (کد ${res.status})${detail ? ': ' + detail : ''}`);
+      const err = new Error(`خطای سرویس هوش مصنوعی Groq (کد ${res.status})${detail ? ': ' + detail : ''}`);
+      err.status = res.status;
+      throw err;
     }
 
     const data = await res.json();
     const rawContent = data?.choices?.[0]?.message?.content;
     if (!rawContent) {
-      throw new Error('پاسخی از مدل هوش مصنوعی دریافت نشد.');
+      throw new Error('پاسخی از مدل هوش مصنوعی Groq دریافت نشد.');
+    }
+    return extractJsonObject(rawContent);
+  }
+
+  async function parseAccountingIntentWithGemini(userText, { customers = [], items = [] } = {}) {
+    const key = getGeminiApiKey();
+    if (!key) {
+      throw new Error('GEMINI_KEY_MISSING');
+    }
+    const cleanInput = String(userText || '').trim();
+    if (!cleanInput) {
+      throw new Error('متن دستور خالی است.');
     }
 
+    const modelId = getGeminiModel();
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelId)}:generateContent?key=${encodeURIComponent(key)}`;
+    const systemPrompt = buildAccountingSystemPrompt({ customers, items });
+
+    let res;
     try {
-      return JSON.parse(rawContent);
-    } catch (parseErr) {
-      throw new Error('فرمت پاسخ هوش مصنوعی قابل پردازش نبود. لطفاً دستور را واضح‌تر بنویسید.');
+      res = await fetchWithTimeout(
+        url,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            systemInstruction: { parts: [{ text: systemPrompt }] },
+            contents: [{ role: 'user', parts: [{ text: cleanInput }] }],
+            generationConfig: {
+              temperature: 0,
+              responseMimeType: 'application/json'
+            }
+          })
+        },
+        25000
+      );
+    } catch (netErr) {
+      throw new Error('عدم ارتباط با سرویس پشتیبان Google Gemini API.');
+    }
+
+    if (!res.ok) {
+      let detail = '';
+      try {
+        const errJson = await res.json();
+        detail = errJson?.error?.message || '';
+      } catch (e) {}
+      throw new Error(`خطای Gemini API (کد ${res.status})${detail ? ': ' + detail : ''}`);
+    }
+
+    const data = await res.json();
+    const rawContent = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+    if (!rawContent) {
+      throw new Error('پاسخی از Google Gemini دریافت نشد.');
+    }
+    return extractJsonObject(rawContent);
+  }
+
+  async function parseAccountingIntent(userText, context = {}) {
+    const preferred = getAiProvider();
+    if (preferred === 'gemini') {
+      if (getGeminiApiKey()) {
+        return { ...(await parseAccountingIntentWithGemini(userText, context)), _provider: 'gemini' };
+      }
+      if (getGroqApiKey()) {
+        return { ...(await parseAccountingIntentWithGroq(userText, context)), _provider: 'groq' };
+      }
+      throw new Error('NO_AI_KEY');
+    }
+
+    if (!getGroqApiKey() && getGeminiApiKey()) {
+      return { ...(await parseAccountingIntentWithGemini(userText, context)), _provider: 'gemini' };
+    }
+    try {
+      return { ...(await parseAccountingIntentWithGroq(userText, context)), _provider: 'groq' };
+    } catch (err) {
+      if (getGeminiApiKey() && (err?.isNetworkError || [429, 500, 502, 503, 504].includes(err?.status) || err?.message === 'GROQ_KEY_MISSING')) {
+        return { ...(await parseAccountingIntentWithGemini(userText, context)), _provider: 'gemini-fallback' };
+      }
+      throw err;
     }
   }
 
@@ -933,6 +1109,20 @@ window.AbanAPI = (function () {
     saveGroqAudioModel,
     testGroqConnection,
     transcribeAudioWithGroq,
-    parseAccountingIntentWithGroq
+    GROQ_CURATED_CHAT_MODELS,
+    GEMINI_MODELS,
+    DEFAULT_ASSISTANT_NAME,
+    getAssistantName,
+    saveAssistantName,
+    getAiProvider,
+    saveAiProvider,
+    getGeminiApiKey,
+    saveGeminiApiKey,
+    clearGeminiApiKey,
+    getGeminiModel,
+    saveGeminiModel,
+    parseAccountingIntentWithGroq,
+    parseAccountingIntentWithGemini,
+    parseAccountingIntent
   };
 })();

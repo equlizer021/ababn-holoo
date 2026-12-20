@@ -6,11 +6,16 @@
 (function () {
   'use strict';
 
+  const REMINDERS_STORAGE_KEY = 'ABAN_AI_REMINDERS';
+  const TTS_STORAGE_KEY = 'ABAN_AI_TTS_ENABLED';
+
   const QUICK_CHIPS = [
-    { label: 'استعلام قیمت کلکتور', mode: 'send', text: 'قیمت کلکتور یک اینچ و یک و یک چهارم اینچ چنده؟' },
+    { label: '☀️ گزارش امروز', mode: 'local', action: 'daily_briefing' },
+    { label: '🔍 مغایرت‌گیری', mode: 'local', action: 'audit_ledger' },
+    { label: '⏰ یادآوری‌ها', mode: 'local', action: 'list_reminders' },
+    { label: 'استعلام قیمت', mode: 'send', text: 'قیمت کلکتور یک اینچ و یک و یک چهارم اینچ چنده؟' },
     { label: 'ثبت فاکتور جدید', mode: 'prefill', text: 'فاکتور برای ' },
-    { label: 'ثبت واریزی', mode: 'prefill', text: 'واریزی مبلغ ' },
-    { label: 'افزودن مشتری جدید', mode: 'prefill', text: 'افزودن مشتری جدید به نام ' }
+    { label: 'ثبت واریزی', mode: 'prefill', text: 'واریزی مبلغ ' }
   ];
 
   const aiState = {
@@ -147,6 +152,434 @@
     });
 
     return bestScore >= 3 ? best : null;
+  }
+
+  // =========================================================================
+  // PHASE 1: BRANDING, TWO-WAY TTS, REMINDERS, AUDIT & BRIEFING ENGINE
+  // =========================================================================
+  function getDisplayName() {
+    return (window.AbanAPI && AbanAPI.getAssistantName) ? AbanAPI.getAssistantName() : 'عمو حسابدار';
+  }
+
+  function applyAssistantBranding() {
+    const name = getDisplayName();
+    const titleEl = $('ai-assistant-title');
+    const fabLabel = $('ai-fab-label');
+    const fab = $('ai-assistant-fab');
+    const panel = $('ai-assistant-panel');
+    if (titleEl) titleEl.textContent = name;
+    if (fabLabel) fabLabel.textContent = name;
+    if (fab) {
+      fab.title = `${name} — دستیار صوتی و متنی آبان کلکتور`;
+      fab.setAttribute('aria-label', `باز کردن ${name}`);
+    }
+    if (panel) {
+      panel.setAttribute('aria-label', `${name} — دستیار هوشمند حسابداری`);
+    }
+    const greetingTitle = $('ai-greeting-title');
+    if (greetingTitle) greetingTitle.textContent = `سلام! ${name} در خدمت شماست.`;
+  }
+
+  function isTtsEnabled() {
+    return localStorage.getItem(TTS_STORAGE_KEY) === '1';
+  }
+
+  function setTtsEnabled(enabled) {
+    localStorage.setItem(TTS_STORAGE_KEY, enabled ? '1' : '0');
+    const btn = $('ai-tts-toggle-btn');
+    if (btn) {
+      btn.classList.toggle('ai-tts-active', enabled);
+      btn.setAttribute('aria-pressed', enabled ? 'true' : 'false');
+      btn.textContent = enabled ? '🔊 پاسخ صوتی' : '🔇 پاسخ صوتی';
+    }
+    if (!enabled) stopSpeaking();
+  }
+
+  function stopSpeaking() {
+    try {
+      if ('speechSynthesis' in window) window.speechSynthesis.cancel();
+    } catch (e) {}
+    $('ai-tts-stop-btn')?.classList.add('hidden');
+  }
+
+  function speakPersian(text) {
+    if (!isTtsEnabled() || !('speechSynthesis' in window)) return;
+    const clean = String(text || '').replace(/[•*#`]/g, ' ').replace(/\s+/g, ' ').trim();
+    if (!clean) return;
+    try {
+      window.speechSynthesis.cancel();
+      const utter = new SpeechSynthesisUtterance(clean.slice(0, 260));
+      utter.lang = 'fa-IR';
+      utter.rate = 0.98;
+      const voices = window.speechSynthesis.getVoices ? window.speechSynthesis.getVoices() : [];
+      const faVoice = voices.find((v) => /^fa(-|$)/i.test(v.lang)) || voices.find((v) => /persian|farsi/i.test(v.name));
+      if (faVoice) utter.voice = faVoice;
+      const stopBtn = $('ai-tts-stop-btn');
+      utter.onstart = () => stopBtn?.classList.remove('hidden');
+      utter.onend = () => stopBtn?.classList.add('hidden');
+      utter.onerror = () => stopBtn?.classList.add('hidden');
+      window.speechSynthesis.speak(utter);
+    } catch (e) {}
+  }
+
+  function addDaysToTodayJalali(days = 0) {
+    const dt = new Date();
+    dt.setDate(dt.getDate() + Number(days || 0));
+    try {
+      const formatted = new Intl.DateTimeFormat('en-US-u-ca-persian', {
+        timeZone: 'Asia/Tehran',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit'
+      }).format(dt);
+      const m = formatted.match(/(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+      if (m) return `${m[3]}/${m[1].padStart(2, '0')}/${m[2].padStart(2, '0')}`;
+    } catch (e) {}
+    return AbanData.getTodayJalali();
+  }
+
+  function loadReminders() {
+    try {
+      const raw = localStorage.getItem(REMINDERS_STORAGE_KEY);
+      const arr = raw ? JSON.parse(raw) : [];
+      return Array.isArray(arr) ? arr : [];
+    } catch (e) {
+      return [];
+    }
+  }
+
+  function normalizeDateKey(raw) {
+    const eng = AbanData.toEnglishDigits(String(raw || '')).trim();
+    const m = eng.match(/(\d{4})\D(\d{1,2})\D(\d{1,2})/);
+    if (m) return `${m[1]}/${m[2].padStart(2, '0')}/${m[3].padStart(2, '0')}`;
+    return eng;
+  }
+
+  function saveReminders(list) {
+    try {
+      localStorage.setItem(REMINDERS_STORAGE_KEY, JSON.stringify(list));
+    } catch (e) {}
+    updateRemindersBanner();
+  }
+
+  function getDueReminders() {
+    const today = AbanData.getTodayJalali();
+    return loadReminders().filter((r) => !r.done && r.dueDate && r.dueDate <= today);
+  }
+
+  function updateRemindersBanner() {
+    const banner = $('ai-reminders-banner');
+    const textEl = $('ai-reminders-banner-text');
+    if (!banner || !textEl) return;
+    const due = getDueReminders();
+    if (due.length === 0) {
+      banner.classList.add('hidden');
+      return;
+    }
+    banner.classList.remove('hidden');
+    textEl.textContent = `⏰ ${AbanData.toPersianDigits(due.length)} یادآوری پیگیری سررسید امروز یا عقب‌افتاده دارید`;
+  }
+
+  function runLedgerAudit(appState) {
+    const customers = appState.customers || [];
+    const items = appState.items || [];
+    const transactions = appState.transactions || [];
+    const issues = [];
+
+    const invSeen = new Map();
+    transactions.forEach((tx, idx) => {
+      if (!AbanData.isInvoiceTransaction(tx)) return;
+      const amt = AbanData.parseAmount(tx['مبلغ (تومان)']);
+      const key = `${normalizeFa(tx['نام مشتری'])}|${normalizeDateKey(tx['تاریخ'] || '')}|${amt}`;
+      if (invSeen.has(key)) {
+        issues.push({
+          type: 'duplicate',
+          severity: 'high',
+          text: `فاکتور تکراری مشکوک برای «${tx['نام مشتری']}» در تاریخ ${AbanData.toPersianDigits(tx['تاریخ'])} به مبلغ ${AbanData.formatToman(amt)}`
+        });
+      } else {
+        invSeen.set(key, idx);
+      }
+    });
+
+    transactions.forEach((tx) => {
+      if (AbanData.isInvoiceTransaction(tx)) return;
+      const prev = AbanData.parseAmount(tx['مانده قبلی']);
+      const next = AbanData.parseAmount(tx['مانده جدید']);
+      if (String(tx['نوع تراکنش'] || '').includes('دریافت') || String(tx['نوع تراکنش'] || '').includes('واریز')) {
+        if (next > prev && prev >= 0) {
+          issues.push({
+            type: 'sign',
+            severity: 'high',
+            text: `واریزی غیرعادی برای «${tx['نام مشتری']}» (${AbanData.toPersianDigits(tx['تاریخ'])}): مانده از ${AbanData.formatNumber(prev)} به ${AbanData.formatNumber(next)} افزایش یافته است`
+          });
+        }
+      }
+    });
+
+    const txCustomerSet = new Set(transactions.map((t) => normalizeFa(t['نام مشتری'])));
+    customers.forEach((c) => {
+      const debt = AbanData.parseAmount(c['مانده بدهی فعلی (تومان)']);
+      if (debt > 0 && !txCustomerSet.has(normalizeFa(c['نام مشتری']))) {
+        issues.push({
+          type: 'orphan_balance',
+          severity: 'medium',
+          text: `مشتری «${c['نام مشتری']}» مانده بدهی ${AbanData.formatToman(debt)} دارد اما هیچ تراکنشی برای او ثبت نشده است`
+        });
+      }
+    });
+
+    // 4. Abnormal invoice line unit prices vs catalog (using real reconstructInvoiceLines)
+    transactions.forEach((tx) => {
+      if (!AbanData.isInvoiceTransaction(tx)) return;
+      const recon = AbanData.reconstructInvoiceLines ? AbanData.reconstructInvoiceLines(tx, items) : [];
+      recon.forEach((pi) => {
+        const unitPrice = AbanData.parseAmount(pi.unitPriceFormatted);
+        if (unitPrice <= 0) return;
+        const catalogItem = findBestItem(items, '', pi.itemName);
+        if (!catalogItem) return;
+        const catPrice = AbanData.parseAmount(catalogItem['قیمت واحد (تومان)']);
+        if (catPrice > 0 && Math.abs(unitPrice - catPrice) / catPrice > 0.35) {
+          issues.push({
+            type: 'price',
+            severity: 'medium',
+            text: `اختلاف قیمت غیرعادی «${pi.itemName}» در فاکتور ${tx['نام مشتری']} (${AbanData.formatNumber(unitPrice)} ت در برابر نرخ‌نامه ${AbanData.formatNumber(catPrice)} ت)`
+          });
+        }
+      });
+    });
+
+    // 5. Catalog price outlier check (e.g. accidental extra zero in collector price)
+    const collectorPrices = items
+      .filter((it) => String(it['واحد'] || '').trim() === 'حفره')
+      .map((it) => ({ item: it, price: AbanData.parseAmount(it['قیمت واحد (تومان)']) }))
+      .filter((x) => x.price > 0);
+    if (collectorPrices.length >= 2) {
+      const sorted = collectorPrices.map((x) => x.price).sort((a, b) => a - b);
+      const minPrice = sorted[0];
+      collectorPrices.forEach(({ item, price }) => {
+        if (minPrice > 0 && price / minPrice >= 5) {
+          issues.push({
+            type: 'catalog_outlier',
+            severity: 'high',
+            text: `نرخ مشکوک در نرخ‌نامه: «${item['نام کالا / خدمات']}» (${item['کد کالا']}) با قیمت ${AbanData.formatToman(price)} بیش از ۵ برابر ارزان‌ترین کلکتور است`
+          });
+        }
+      });
+    }
+
+    return issues;
+  }
+
+  function renderAuditCard(appState) {
+    const issues = runLedgerAudit(appState);
+    const body = $('ai-chat-messages');
+    const div = document.createElement('div');
+    div.className = 'ai-msg ai-msg-bot';
+    const overflowCount = Math.max(0, issues.length - 8);
+    const itemsHtml = issues.length === 0
+      ? '<div style="color:var(--emerald); font-weight:700;">✅ هیچ مغایرتی در دفتر کل پیدا نشد. همه‌چیز مرتب است.</div>'
+      : issues.slice(0, 8).map((iss) => `
+          <div class="ai-line-item">
+            <span style="font-size:0.79rem; line-height:1.5;">${iss.severity === 'high' ? '🔴' : '🟡'} ${escapeHtml(iss.text)}</span>
+          </div>
+        `).join('') + (overflowCount > 0 ? `<div style="font-size:0.75rem; color:var(--text-secondary);">+ ${AbanData.toPersianDigits(overflowCount)} مورد دیگر در بررسی ثبت شد.</div>` : '');
+
+    div.innerHTML = `
+      <div class="ai-preview-card ai-card-query">
+        <div class="ai-card-head">
+          <span class="badge ${issues.length === 0 ? 'badge-emerald' : 'badge-amber'}">🔍 مغایرت‌گیری حساب</span>
+          <strong>${AbanData.toPersianDigits(issues.length)} مورد</strong>
+        </div>
+        <div class="ai-card-body">
+          ${itemsHtml}
+        </div>
+      </div>
+    `;
+    body.appendChild(div);
+    scrollChatToBottom();
+    speakPersian(
+      issues.length === 0
+        ? 'مغایرت‌گیری انجام شد و هیچ مشکلی در حساب‌ها پیدا نشد.'
+        : `مغایرت‌گیری انجام شد و ${issues.length} مورد نیازمند بررسی پیدا شد.`
+    );
+  }
+
+  function renderDailyBriefingCard(appState) {
+    const customers = appState.customers || [];
+    const transactions = appState.transactions || [];
+    const totalReceivables = customers.reduce((sum, c) => sum + Math.max(0, AbanData.parseAmount(c['مانده بدهی فعلی (تومان)'])), 0);
+    const topDebtors = [...customers]
+      .filter((c) => AbanData.parseAmount(c['مانده بدهی فعلی (تومان)']) > 0)
+      .sort((a, b) => AbanData.parseAmount(b['مانده بدهی فعلی (تومان)']) - AbanData.parseAmount(a['مانده بدهی فعلی (تومان)']))
+      .slice(0, 3);
+    const latestTx = [...transactions].slice(-3).reverse();
+    const auditIssues = runLedgerAudit(appState);
+    const dueReminders = getDueReminders();
+
+    const body = $('ai-chat-messages');
+    const div = document.createElement('div');
+    div.className = 'ai-msg ai-msg-bot';
+    div.innerHTML = `
+      <div class="ai-preview-card ai-card-query">
+        <div class="ai-card-head">
+          <span class="badge badge-brass">☀️ گزارش امروز (${escapeHtml(getDisplayName())})</span>
+          <strong>${AbanData.toPersianDigits(AbanData.getTodayJalali())}</strong>
+        </div>
+        <div class="ai-card-body">
+          <div class="ai-kv-row ai-kv-total"><span>کل مطالبات باز:</span><strong>${AbanData.formatToman(totalReceivables)}</strong></div>
+          <div class="ai-kv-row"><span>یادآوری‌های سررسید:</span><strong style="color:${dueReminders.length ? '#FCD34D' : 'var(--emerald)'};">${AbanData.toPersianDigits(dueReminders.length)} مورد</strong></div>
+          <div class="ai-kv-row"><span>هشدارهای مغایرت‌گیری:</span><strong style="color:${auditIssues.length ? '#FDA4AF' : 'var(--emerald)'};">${AbanData.toPersianDigits(auditIssues.length)} مورد</strong></div>
+          ${topDebtors.length > 0 ? `
+            <div class="ai-lines-box">
+              <strong style="font-size:0.78rem; color:var(--brass-bright);">۳ بدهکار اصلی:</strong>
+              ${topDebtors.map((c) => `<div class="ai-line-item"><span>${escapeHtml(c['نام مشتری'])}</span><strong>${AbanData.formatToman(c['مانده بدهی فعلی (تومان)'])}</strong></div>`).join('')}
+            </div>` : ''}
+          ${latestTx.length > 0 ? `
+            <div class="ai-lines-box">
+              <strong style="font-size:0.78rem; color:var(--cyan-accent);">آخرین گردش‌ها:</strong>
+              ${latestTx.map((t) => `<div class="ai-line-item"><span>${escapeHtml(t['نام مشتری'])} (${escapeHtml(t['نوع تراکنش'])})</span><strong>${AbanData.formatToman(t['مبلغ (تومان)'])}</strong></div>`).join('')}
+            </div>` : ''}
+        </div>
+      </div>
+    `;
+    body.appendChild(div);
+    scrollChatToBottom();
+    speakPersian(
+      `گزارش امروز آماده است. کل مطالبات باز ${AbanData.formatNumber(totalReceivables)} تومان است. ${dueReminders.length} یادآوری سررسید و ${auditIssues.length} مورد مغایرت‌گیری دارید.`
+    );
+  }
+
+  function renderCustomerLedgerCard(customer, transactions) {
+    const custNorm = normalizeFa(customer['نام مشتری']);
+    const debt = AbanData.parseAmount(customer['مانده بدهی فعلی (تومان)']);
+    const history = transactions.filter((t) => normalizeFa(t['نام مشتری']) === custNorm);
+    const recent = history.slice(-5).reverse();
+    const totalInvoiced = history
+      .filter((t) => AbanData.isInvoiceTransaction(t))
+      .reduce((s, t) => s + AbanData.parseAmount(t['مبلغ (تومان)']), 0);
+    const totalPaid = history
+      .filter((t) => !AbanData.isInvoiceTransaction(t) && (String(t['نوع تراکنش']).includes('واریز') || String(t['نوع تراکنش']).includes('دریافت')))
+      .reduce((s, t) => s + AbanData.parseAmount(t['مبلغ (تومان)']), 0);
+
+    const body = $('ai-chat-messages');
+    const div = document.createElement('div');
+    div.className = 'ai-msg ai-msg-bot';
+    div.innerHTML = `
+      <div class="ai-preview-card ai-card-query">
+        <div class="ai-card-head">
+          <span class="badge badge-cyan">📒 سابقه مشتری</span>
+          <strong>${escapeHtml(customer['نام مشتری'])}</strong>
+        </div>
+        <div class="ai-card-body">
+          <div class="ai-kv-row ai-kv-total"><span>مانده فعلی:</span><strong>${AbanData.formatToman(debt)}</strong></div>
+          <div class="ai-kv-row"><span>جمع فاکتورها:</span><strong>${AbanData.formatToman(totalInvoiced)}</strong></div>
+          <div class="ai-kv-row"><span>جمع واریزی‌ها:</span><strong style="color:var(--emerald);">${AbanData.formatToman(totalPaid)}</strong></div>
+          ${recent.length > 0 ? `
+            <div class="ai-lines-box">
+              <strong style="font-size:0.78rem; color:var(--text-secondary);">آخرین تراکنش‌ها:</strong>
+              ${recent.map((t) => `<div class="ai-line-item"><span>${AbanData.toPersianDigits(t['تاریخ'])} — ${escapeHtml(t['نوع تراکنش'])}</span><strong>${AbanData.formatToman(t['مبلغ (تومان)'])}</strong></div>`).join('')}
+            </div>` : '<div style="font-size:0.78rem; color:var(--text-muted);">هیچ تراکنشی ثبت نشده است.</div>'}
+        </div>
+      </div>
+    `;
+    body.appendChild(div);
+    scrollChatToBottom();
+    speakPersian(`مانده حساب ${customer['نام مشتری']} برابر با ${AbanData.formatNumber(debt)} تومان است.`);
+  }
+
+  function renderRemindersCard() {
+    const list = loadReminders();
+    const today = AbanData.getTodayJalali();
+    const openList = list.filter((r) => !r.done);
+    const body = $('ai-chat-messages');
+    const div = document.createElement('div');
+    div.className = 'ai-msg ai-msg-bot';
+
+    const rowsHtml = openList.length === 0
+      ? '<div style="color:var(--text-secondary); font-size:0.8rem;">هیچ یادآوری بازی ندارید. مثلاً بگویید: «سه روز دیگه یادم بنداز پیگیری پیش‌فاکتور رحیمی».</div>'
+      : openList.map((r) => {
+          const isOverdue = r.dueDate && r.dueDate <= today;
+          return `
+            <div class="ai-reminder-item ${isOverdue ? 'overdue' : ''}">
+              <div>
+                <strong style="font-size:0.8rem;">${escapeHtml(r.title)}</strong>
+                <div style="font-size:0.72rem; color:var(--text-secondary);">سررسید: ${AbanData.toPersianDigits(r.dueDate)}${isOverdue ? ' (سررسید امروز/عقب‌افتاده)' : ''}</div>
+              </div>
+              <button type="button" class="btn btn-emerald btn-sm" data-complete-rem="${escapeHtml(r.id)}" style="min-height:32px; padding:3px 9px;">انجام شد</button>
+            </div>
+          `;
+        }).join('');
+
+    div.innerHTML = `
+      <div class="ai-preview-card ai-card-query">
+        <div class="ai-card-head">
+          <span class="badge badge-brass">⏰ یادآوری و پیگیری‌ها</span>
+          <strong>${AbanData.toPersianDigits(openList.length)} مورد باز</strong>
+        </div>
+        <div class="ai-card-body">${rowsHtml}</div>
+      </div>
+    `;
+    div.querySelectorAll('[data-complete-rem]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const id = btn.getAttribute('data-complete-rem');
+        const updated = loadReminders().map((r) => (r.id === id ? { ...r, done: true } : r));
+        saveReminders(updated);
+        btn.closest('.ai-reminder-item')?.classList.add('done');
+        btn.disabled = true;
+        btn.textContent = '✓';
+      });
+    });
+    body.appendChild(div);
+    scrollChatToBottom();
+  }
+
+  function computeWriteGuardrails(plan, appState) {
+    const warnings = [];
+    const transactions = appState.transactions || [];
+    const items = appState.items || [];
+
+    if (plan.intent === 'invoice') {
+      if (!plan.lines || plan.lines.length === 0 || plan.totalAmount <= 0) {
+        warnings.push('جمع کل فاکتور صفر یا بدون ردیف کالا است؛ لطفاً پیش از ثبت بررسی کنید.');
+      }
+      const custNorm = normalizeFa(plan.customerNameFallback);
+      const dup = transactions.find(
+        (t) =>
+          AbanData.isInvoiceTransaction(t) &&
+          normalizeFa(t['نام مشتری']) === custNorm &&
+          AbanData.parseAmount(t['مبلغ (تومان)']) === plan.totalAmount &&
+          normalizeDateKey(t['تاریخ'] || '') === normalizeDateKey(plan.date)
+      );
+      if (dup) {
+        warnings.push(`فاکتور مشابه با همین مبلغ (${AbanData.formatToman(plan.totalAmount)}) امروز برای این مشتری ثبت شده است.`);
+      }
+      (plan.lines || []).forEach((l) => {
+        const catalogItem = findBestItem(items, l.itemCode, l.itemName);
+        if (catalogItem) {
+          const catPrice = AbanData.parseAmount(catalogItem['قیمت واحد (تومان)']);
+          if (catPrice > 0 && Math.abs(l.unitPrice - catPrice) / catPrice > 0.3) {
+            warnings.push(`فی «${l.itemName}» (${AbanData.formatNumber(l.unitPrice)} ت) بیش از ۳۰٪ با نرخ‌نامه (${AbanData.formatNumber(catPrice)} ت) اختلاف دارد.`);
+          }
+        }
+      });
+    } else if (plan.intent === 'payment') {
+      const custNorm = normalizeFa(plan.customer['نام مشتری']);
+      const dup = transactions.find(
+        (t) =>
+          !AbanData.isInvoiceTransaction(t) &&
+          normalizeFa(t['نام مشتری']) === custNorm &&
+          AbanData.parseAmount(t['مبلغ (تومان)']) === plan.amount &&
+          normalizeDateKey(t['تاریخ'] || '') === normalizeDateKey(plan.date)
+      );
+      if (dup) {
+        warnings.push(`واریزی مشابه با همین مبلغ (${AbanData.formatToman(plan.amount)}) امروز ثبت شده است.`);
+      }
+      if (plan.amount > plan.prevBalance && plan.prevBalance >= 0) {
+        warnings.push(`مبلغ واریزی از مانده بدهی فعلی مشتری (${AbanData.formatToman(plan.prevBalance)}) بیشتر است.`);
+      }
+    }
+    return warnings;
   }
 
   // =========================================================================
@@ -364,6 +797,27 @@
       };
     }
 
+    // 5.5 PHASE 1 ACCOUNTANT INTENTS (AUDIT, BRIEFING, LEDGER, REMINDERS)
+    if (intent === 'audit_ledger' || intent === 'daily_briefing' || intent === 'list_reminders') {
+      return { intent, requiresConfirmation: false };
+    }
+    if (intent === 'customer_ledger') {
+      const customer = findBestCustomer(customers, parsed.customerCode, parsed.customerName);
+      if (!customer) {
+        return { error: `مشتری «${parsed.customerName || parsed.customerCode || 'نامشخص'}» جهت بررسی سابقه یافت نشد.` };
+      }
+      return { intent, customer, requiresConfirmation: false };
+    }
+    if (intent === 'add_reminder') {
+      const title = String(parsed.title || '').trim();
+      if (!title) return { error: 'عنوان یادآوری مشخص نیست.' };
+      const days = Math.max(0, Number(parsed.days_from_now ?? 1) || 0);
+      return { intent, title, dueDate: addDaysToTodayJalali(days), requiresConfirmation: false };
+    }
+    if (intent === 'complete_reminder') {
+      return { intent, query: String(parsed.query || '').trim(), requiresConfirmation: false };
+    }
+
     // 6. READ-ONLY QUERY (استعلام قیمت، مانده حساب، بدهکاران، گزارش کلی)
     return buildDeterministicQueryReply(parsed, appState, todayJalali);
   }
@@ -492,18 +946,76 @@
   function normalizePersianColloquial(raw) {
     let s = String(raw || '').trim();
     if (!s) return '';
-    // Normalize Arabic letters to Persian
+
+    // 1. Strip Arabic diacritics & normalize Arabic letters to Persian
+    s = s.replace(/[\u064B-\u065F\u0670]/g, '');
     s = s.replace(/ي/g, 'ی').replace(/ك/g, 'ک').replace(/ة/g, 'ه');
-    // Convert Persian/Arabic digits to English for consistent parsing
+
+    // 2. Convert Persian/Arabic digits to English for consistent numeric parsing
     if (window.AbanData && typeof AbanData.toEnglishDigits === 'function') {
       s = AbanData.toEnglishDigits(s);
     }
-    // Collapse extra spaces & unify common colloquial collector phrasing
+
+    // 3. Collapse extra spaces & unify half-spaces
     s = s.replace(/\u200c+/g, '\u200c').replace(/\s+/g, ' ');
+
+    // 4. Normalize common Whisper/ASR mishearings of «کلکتور» (safe word boundaries)
+    s = s.replace(
+      /(^|[\s،,.])(?:کلکتورک|کلکتر|کالکتور|کلیکتور|کولکتور|کلتور)(?=[\s،,.]|$)/g,
+      '$1کلکتور'
+    );
+
+    // 5. Normalize collector size variants cleanly (keep 1 1/4" distinct from 1")
+    s = s.replace(
+      /یک\s*و\s*(?:یک\s*[\u200c\s]?چهارم|ربع)|1\s*1\/4|1\/4\s*1|1\.25/g,
+      '۱ و ۱/۴'
+    );
+    s = s.replace(/یک\s*اینچ|1\s*اینچ|1\s*"/g, '۱ اینچ');
+    s = s.replace(/۱\s*و\s*۱\/۴\s*اینچ/g, '۱ و ۱/۴ اینچ');
+    s = s.replace(/۱\s*و\s*۱\/۴(?!\s*اینچ)/g, '۱ و ۱/۴ اینچ');
+
+    // 6. Map Persian number words (2..12) cleanly before «بی» (5b, 7b, 10b) or «حفره»
+    const persianHoleWords = {
+      'دوازده': '12',
+      'یازده': '11',
+      'ده': '10',
+      'نه': '9',
+      'هشت': '8',
+      'هفت': '7',
+      'شیش': '6',
+      'شش': '6',
+      'پنچ': '5',
+      'پنج': '5',
+      'چهار': '4',
+      'سه': '3',
+      'دو': '2'
+    };
+
+    const wordPattern = Object.keys(persianHoleWords).join('|');
+    // Spoken "<number> بی" / "<N>b" / "<N>B" -> "<N> حفره (<N>b)" (NOT quantity!)
+    s = s.replace(
+      new RegExp(`(^|[\\s،,.])(${wordPattern})\\s*بی(?=[\\s،,.]|$)`, 'g'),
+      (_, pre, w) => `${pre}${persianHoleWords[w]} حفره (${persianHoleWords[w]}b)`
+    );
+    s = s.replace(
+      /(^|[\s،,.])(1[0-2]|[2-9])\s*(?:بی|b|B)(?=[\s،,.]|$)/g,
+      (_, pre, num) => `${pre}${num} حفره (${num}b)`
+    );
+
+    // Spoken "<word> حفره" -> "<N> حفره"
+    s = s.replace(
+      new RegExp(`(^|[\\s،,.])(${wordPattern})\\s*حفره(?=[\\s،,.]|$)`, 'g'),
+      (_, pre, w) => `${pre}${persianHoleWords[w]} حفره`
+    );
+
+    // 7. Common accounting & quantity phrasing (do not alter hole-count phrases)
     s = s.replace(/پیش\s*فاکتور/g, 'پیش‌فاکتور');
+    s = s.replace(/تومن/g, 'تومان');
     s = s.replace(/(یه|یک)\s*دونه|یدونه/g, '1 عدد');
+    s = s.replace(/دونه/g, 'عدد');
     s = s.replace(/شاخه/g, 'عدد');
-    return s.trim();
+
+    return s.replace(/\s+/g, ' ').trim();
   }
 
   function appendUserBubble(text, isVoice = false) {
@@ -514,7 +1026,7 @@
       <div class="ai-bubble-user">
         ${isVoice ? '<span class="ai-voice-tag">🎙️ متن تشخیص‌داده‌شده از ویس</span>' : ''}
         <div>${escapeHtml(text)}</div>
-        ${isVoice ? '<button type="button" class="btn btn-ghost btn-sm ai-edit-transcript-btn" style="margin-top:6px; padding:2px 8px; font-size:0.72rem; min-height:28px;">ویرایش متن و ارسال مجدد</button>' : ''}
+        ${isVoice ? '<button type="button" class="btn btn-ghost btn-sm ai-edit-transcript-btn">ویرایش متن و ارسال مجدد</button>' : ''}
       </div>
     `;
     if (isVoice) {
@@ -559,10 +1071,51 @@
     return div;
   }
 
-  function renderPlanCard(plan) {
+  function renderPlanCard(plan, appState = null, rawTranscript = '') {
     const body = $('ai-chat-messages');
     const wrap = document.createElement('div');
     wrap.className = 'ai-msg ai-msg-bot';
+
+    // Phase 1 Accountant Cards
+    if (plan.intent === 'audit_ledger') {
+      renderAuditCard(appState || (window.AbanApp ? window.AbanApp.getState() : {}));
+      return;
+    }
+    if (plan.intent === 'daily_briefing') {
+      renderDailyBriefingCard(appState || (window.AbanApp ? window.AbanApp.getState() : {}));
+      return;
+    }
+    if (plan.intent === 'customer_ledger' && plan.customer) {
+      renderCustomerLedgerCard(plan.customer, (appState?.transactions) || []);
+      return;
+    }
+    if (plan.intent === 'list_reminders') {
+      renderRemindersCard();
+      return;
+    }
+    if (plan.intent === 'add_reminder') {
+      const reminders = loadReminders();
+      const rem = { id: `rem_${Date.now()}`, title: plan.title, dueDate: plan.dueDate, done: false };
+      reminders.push(rem);
+      saveReminders(reminders);
+      appendBotStatusBubble(`یادآوری «${rem.title}» برای تاریخ ${AbanData.toPersianDigits(rem.dueDate)} ثبت شد.`, false);
+      speakPersian(`یادآوری ${rem.title} ثبت شد.`);
+      return;
+    }
+    if (plan.intent === 'complete_reminder') {
+      const q = normalizeFa(plan.query || '');
+      let matched = 0;
+      const updated = loadReminders().map((r) => {
+        if (!r.done && (!q || normalizeFa(r.title).includes(q))) {
+          matched += 1;
+          return { ...r, done: true };
+        }
+        return r;
+      });
+      saveReminders(updated);
+      appendBotStatusBubble(matched > 0 ? `✅ ${AbanData.toPersianDigits(matched)} یادآوری انجام‌شده علامت خورد.` : 'یادآوری مطابقی پیدا نشد.', matched === 0);
+      return;
+    }
 
     // Read-only Query Card
     if (plan.intent === 'query') {
@@ -666,6 +1219,17 @@
     }
 
     let footerHtml = '';
+    const guardrails = computeWriteGuardrails(plan, appState || (window.AbanApp ? window.AbanApp.getState() : {}));
+    if (guardrails.length > 0) {
+      detailsHtml = `
+        <div class="ai-guardrail-box">
+          <strong>⚠️ بررسی پیش از ثبت:</strong>
+          ${guardrails.map((w) => `<div>• ${escapeHtml(w)}</div>`).join('')}
+        </div>
+        ${detailsHtml}
+      `;
+    }
+
     if (plan.requiresConfirmation) {
       aiState.pendingActions.set(actionId, plan);
       footerHtml = `
@@ -673,6 +1237,7 @@
           <button type="button" class="btn btn-emerald btn-sm" data-ai-confirm="${actionId}">
             ✅ تأیید و ثبت
           </button>
+          ${rawTranscript ? `<button type="button" class="btn btn-ghost btn-sm" data-ai-edit="${actionId}">✏️ ویرایش</button>` : ''}
           <button type="button" class="btn btn-danger-ghost btn-sm" data-ai-cancel="${actionId}">
             ❌ لغو
           </button>
@@ -705,6 +1270,16 @@
 
     // Bind Confirm / Cancel / Proforma buttons
     const confirmBtn = wrap.querySelector(`[data-ai-confirm="${actionId}"]`);
+    const editBtn = wrap.querySelector(`[data-ai-edit="${actionId}"]`);
+    if (editBtn) {
+      editBtn.addEventListener('click', () => {
+        const input = $('ai-text-input');
+        if (input && rawTranscript) {
+          input.value = rawTranscript;
+          input.focus();
+        }
+      });
+    }
     const cancelBtn = wrap.querySelector(`[data-ai-cancel="${actionId}"]`);
     const proformaBtn = wrap.querySelector(`[data-ai-open-proforma="${actionId}"]`);
 
@@ -888,17 +1463,14 @@
     if (!sel) return;
 
     const saved = String(preferredModel || AbanAPI.getGroqChatModel()).trim();
+    const curated = (AbanAPI.GROQ_CURATED_CHAT_MODELS || ['openai/gpt-oss-120b', 'openai/gpt-oss-20b', 'qwen/qwen3.8-27b']);
     const list = Array.isArray(discoveredModels) && discoveredModels.length > 0
-      ? [...new Set(discoveredModels)]
-      : [saved || 'openai/gpt-oss-20b'];
+      ? [...new Set([...curated, ...discoveredModels])]
+      : [...new Set([...curated, saved])].filter(Boolean);
 
     let chosen = saved;
     if (!list.includes(chosen)) {
-      if (list.includes('openai/gpt-oss-20b')) {
-        chosen = 'openai/gpt-oss-20b';
-      } else {
-        chosen = list[0];
-      }
+      chosen = list.includes('openai/gpt-oss-120b') ? 'openai/gpt-oss-120b' : list[0];
     }
 
     sel.innerHTML = list
@@ -920,20 +1492,31 @@
 
     panel.classList.toggle('hidden', !shouldOpen);
     if (shouldOpen) {
+      const nameInp = $('ai-custom-name-input');
+      if (nameInp) nameInp.value = AbanAPI.getAssistantName();
+      const provSel = $('ai-provider-select');
+      if (provSel) provSel.value = AbanAPI.getAiProvider();
       if (keyInput) {
         keyInput.value = AbanAPI.getGroqApiKey();
         keyInput.type = 'password';
         if (!isTouchOrMobile()) setTimeout(() => keyInput.focus(), 60);
       }
+      const gemKeyInp = $('ai-gemini-key-input');
+      if (gemKeyInp) {
+        gemKeyInp.value = AbanAPI.getGeminiApiKey();
+        gemKeyInp.type = 'password';
+      }
+      const gemModelSel = $('ai-gemini-model-select');
+      if (gemModelSel) gemModelSel.value = AbanAPI.getGeminiModel();
       const sel = $('ai-groq-model-select');
       const currentOptions = sel ? Array.from(sel.options).map((o) => o.value) : [];
-      populateGroqModelSelect(currentOptions.length > 1 ? currentOptions : [], AbanAPI.getGroqChatModel());
+      populateGroqModelSelect(currentOptions.length > 3 ? currentOptions : [], AbanAPI.getGroqChatModel());
     }
   }
 
   function ensureGroqKeyPresent() {
-    if (AbanAPI.getGroqApiKey()) return true;
-    appendBotStatusBubble('لطفاً ابتدا کلید Groq API خود را از بخش تنظیمات (آیکون ⚙️) وارد و ذخیره کنید.', true);
+    if (AbanAPI.getGroqApiKey() || AbanAPI.getGeminiApiKey()) return true;
+    appendBotStatusBubble('لطفاً ابتدا کلید Groq یا Google Gemini را از بخش تنظیمات (آیکون ⚙️) وارد و ذخیره کنید.', true);
     toggleGroqSettings(true);
     return false;
   }
@@ -945,6 +1528,24 @@
     const text = String(rawText || '').trim();
     if (!text || aiState.isBusy) return;
 
+    const appStateEarly = window.AbanApp ? window.AbanApp.getState() : { customers: [], items: [], transactions: [] };
+    const normShort = normalizeFa(text);
+    if (/^(گزارش امروز|گزارش روزانه|خلاصه امروز)$/.test(normShort)) {
+      appendUserBubble(text, fromVoice);
+      renderDailyBriefingCard(appStateEarly);
+      return;
+    }
+    if (/^(مغایرت گیری|مغایرتگیری|بررسی حساب|حسابرسی)$/.test(normShort)) {
+      appendUserBubble(text, fromVoice);
+      renderAuditCard(appStateEarly);
+      return;
+    }
+    if (/^(یادآوری ها|یادآوریها|پیگیری ها|پیگیریها)$/.test(normShort)) {
+      appendUserBubble(text, fromVoice);
+      renderRemindersCard();
+      return;
+    }
+
     if (!ensureGroqKeyPresent()) return;
 
     aiState.isBusy = true;
@@ -954,7 +1555,7 @@
     try {
       const appState = window.AbanApp ? window.AbanApp.getState() : { customers: [], items: [], transactions: [] };
       const normalizedText = normalizePersianColloquial(text);
-      const parsed = await AbanAPI.parseAccountingIntentWithGroq(normalizedText, {
+      const parsed = await AbanAPI.parseAccountingIntent(normalizedText, {
         customers: appState.customers,
         items: appState.items
       });
@@ -965,7 +1566,7 @@
       if (plan.error) {
         appendBotStatusBubble(plan.error, true);
       } else {
-        renderPlanCard(plan);
+        renderPlanCard(plan, appState, text);
       }
     } catch (err) {
       loader.remove();
@@ -1027,6 +1628,7 @@
   }
 
   async function startVoiceRecording() {
+    stopSpeaking();
     if (aiState.isRecording || aiState.isBusy) return;
 
     if (!ensureGroqKeyPresent()) return;
@@ -1172,6 +1774,7 @@
         setTimeout(() => $('ai-text-input')?.focus(), 180);
       }
     } else {
+      stopSpeaking();
       panel.style.height = '';
       panel.style.maxHeight = '';
       panel.style.bottom = '';
@@ -1188,7 +1791,7 @@
     body.innerHTML = `
       <div class="ai-msg ai-msg-bot">
         <div class="ai-bubble-bot">
-          <strong>سلام! دستیار صوتی و متنی حسابداری آبان کلکتور آماده است.</strong>
+          <strong id="ai-greeting-title">سلام! ${escapeHtml(getDisplayName())} در خدمت شماست.</strong>
           <div style="margin-top:6px; font-size:0.81rem; color:var(--text-secondary); line-height:1.7;">
             می‌توانید با دکمه میکروفون صحبت کنید یا بنویسید؛ مثلاً:<br/>
             • «فاکتور برای مهندس رضایی، ۱۰ عدد ۷ حفره کلکتور یک اینچ و ۲۰ عدد درپوش»<br/>
@@ -1213,6 +1816,9 @@
 
     if (!fab || !form) return;
 
+    applyAssistantBranding();
+    setTtsEnabled(isTtsEnabled());
+    updateRemindersBanner();
     resetChatMessages();
 
     // Render quick-action suggestion chips
@@ -1226,7 +1832,12 @@
         btn.addEventListener('click', () => {
           const chip = QUICK_CHIPS[Number(btn.getAttribute('data-chip-idx'))];
           if (!chip) return;
-          if (chip.mode === 'send') {
+          const appState = window.AbanApp ? window.AbanApp.getState() : { customers: [], items: [], transactions: [] };
+          if (chip.mode === 'local') {
+            if (chip.action === 'daily_briefing') renderDailyBriefingCard(appState);
+            else if (chip.action === 'audit_ledger') renderAuditCard(appState);
+            else if (chip.action === 'list_reminders') renderRemindersCard();
+          } else if (chip.mode === 'send') {
             handleUserCommand(chip.text, { fromVoice: false });
           } else {
             input.value = chip.text;
@@ -1235,6 +1846,20 @@
         });
       });
     }
+
+    $('ai-tts-toggle-btn')?.addEventListener('click', () => setTtsEnabled(!isTtsEnabled()));
+    $('ai-tts-stop-btn')?.addEventListener('click', stopSpeaking);
+    $('ai-open-reminders-btn')?.addEventListener('click', renderRemindersCard);
+    $('ai-toggle-gemini-key-vis')?.addEventListener('click', () => {
+      const inp = $('ai-gemini-key-input');
+      if (inp) inp.type = inp.type === 'password' ? 'text' : 'password';
+    });
+    $('ai-clear-gemini-key-btn')?.addEventListener('click', () => {
+      AbanAPI.clearGeminiApiKey();
+      const inp = $('ai-gemini-key-input');
+      if (inp) inp.value = '';
+      setGroqStatus('کلید Google Gemini از مرورگر پاک شد.', 'info');
+    });
 
     fab.addEventListener('click', () => toggleAssistantPanel());
     closeBtn?.addEventListener('click', () => toggleAssistantPanel(false));
@@ -1256,20 +1881,26 @@
     });
 
     $('ai-save-groq-key-btn')?.addEventListener('click', () => {
+      const nameInp = $('ai-custom-name-input');
+      const provSel = $('ai-provider-select');
       const inp = $('ai-groq-key-input');
       const sel = $('ai-groq-model-select');
       const customInp = $('ai-groq-model-custom');
-      const trimmedKey = String(inp?.value || '').trim();
-      const chosenModel = String(customInp?.value || sel?.value || '').trim() || 'openai/gpt-oss-20b';
+      const gemKeyInp = $('ai-gemini-key-input');
+      const gemModelSel = $('ai-gemini-model-select');
 
-      if (!trimmedKey) {
-        setGroqStatus('لطفاً کلید معتبر Groq API (با پیشوند gsk_) وارد کنید.', 'error');
-        return;
-      }
+      const savedName = AbanAPI.saveAssistantName(nameInp?.value || '');
+      AbanAPI.saveAiProvider(provSel?.value || 'groq');
+      applyAssistantBranding();
 
-      AbanAPI.saveGroqApiKey(trimmedKey);
+      const trimmedGroqKey = String(inp?.value || '').trim();
+      const trimmedGemKey = String(gemKeyInp?.value || '').trim();
+      if (trimmedGroqKey) AbanAPI.saveGroqApiKey(trimmedGroqKey);
+      if (trimmedGemKey) AbanAPI.saveGeminiApiKey(trimmedGemKey);
+      AbanAPI.saveGeminiModel(gemModelSel?.value || 'gemini-3.8-flash');
+
+      const chosenModel = String(customInp?.value || sel?.value || '').trim() || 'openai/gpt-oss-120b';
       const savedModel = AbanAPI.saveGroqChatModel(chosenModel);
-      if (inp) inp.value = trimmedKey;
       if (customInp) customInp.value = savedModel;
       if (sel && !Array.from(sel.options).some((o) => o.value === savedModel)) {
         populateGroqModelSelect([savedModel, ...Array.from(sel.options).map((o) => o.value)], savedModel);
@@ -1277,8 +1908,8 @@
         sel.value = savedModel;
       }
 
-      setGroqStatus(`کلید و مدل (${savedModel}) با موفقیت ذخیره شد ✅`, 'ok');
-      window.AbanApp?.showToast('کلید و مدل هوش مصنوعی Groq با موفقیت ذخیره شد', 'success');
+      setGroqStatus(`تنظیمات «${savedName}» با موفقیت ذخیره شد ✅`, 'ok');
+      window.AbanApp?.showToast(`تنظیمات ${savedName} ذخیره شد`, 'success');
     });
 
     $('ai-test-groq-key-btn')?.addEventListener('click', async () => {
