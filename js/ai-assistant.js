@@ -369,7 +369,7 @@
       wrap.className = 'ai-msg bot';
       wrap.innerHTML = `<div class="ai-msg-bubble"><span class="ai-instant-badge">⚡ فوری</span><br>${htmlText}</div>`;
       box.appendChild(wrap);
-      scrollToBottom();
+      if (typeof scrollChatToBottom === "function") scrollChatToBottom(); else box.scrollTop = box.scrollHeight;
     }
     if (spokenText) {
       speakPersian(spokenText, () => {
@@ -458,7 +458,7 @@
   function renderTopDebtorsInstant(appState) {
     const customers = Array.isArray(appState.customers) ? appState.customers : [];
     const debtors = customers
-      .map((c) => ({ name: c['نام مشتری'] || '—', bal: Number(c['مانده حساب (تومان)'] || 0) }))
+      .map((c) => ({ name: c['نام مشتری'] || '—', bal: (typeof AbanData !== 'undefined' && AbanData.parseAmount) ? AbanData.parseAmount(c['مانده بدهی فعلی (تومان)']) : Number(c['مانده بدهی فعلی (تومان)'] || 0) }))
       .filter((x) => x.bal > 0)
       .sort((a, b) => b.bal - a.bal)
       .slice(0, 5);
@@ -517,7 +517,7 @@
       } else if (cmd.action === 'top_debtors') {
         renderTopDebtorsInstant(appState);
       } else if (cmd.action === 'customer_ledger' && cmd.customer) {
-        renderCustomerLedgerCard(cmd.customer, appState);
+        renderCustomerLedgerCard(cmd.customer, appState.transactions || []);
       }
     }
   }
@@ -564,6 +564,7 @@
       if (finished) return;
       finished = true;
       $('ai-tts-stop-btn')?.classList.add('hidden');
+      if (!aiState.isRecording && !aiState.isBusy) setOrbState('idle');
       if (typeof onDone === 'function') onDone();
     };
     const utter = new SpeechSynthesisUtterance(clean.slice(0, 260));
@@ -588,7 +589,8 @@
 
   function speakWithBrowserFallback(clean, onDone) {
     const finishLater = () => {
-      if (typeof onDone === 'function') setTimeout(onDone, 950);
+      if (!aiState.isRecording && !aiState.isBusy) setOrbState('idle');
+      if (typeof onDone === 'function') setTimeout(onDone, 650);
     };
     if (!('speechSynthesis' in window)) {
       warnNoPersianVoiceOnce();
@@ -646,7 +648,8 @@
 
   function speakPersian(text, onDone) {
     const finishLater = () => {
-      if (typeof onDone === 'function') setTimeout(onDone, 950);
+      if (!aiState.isRecording && !aiState.isBusy) setOrbState('idle');
+      if (typeof onDone === 'function') setTimeout(onDone, 650);
     };
     if (!isTtsEnabled()) {
       finishLater();
@@ -695,6 +698,7 @@
             currentCloudAudioUrl = null;
           }
           stopBtn?.classList.add('hidden');
+          if (!aiState.isRecording && !aiState.isBusy) setOrbState('idle');
           if (typeof onDone === 'function') onDone();
         };
         audio.onended = done;
@@ -2207,9 +2211,14 @@
       loader.remove();
 
       const plan = buildDeterministicPlan(parsed, appState);
+      let startedSpeaking = false;
       if (plan.error) {
         appendBotStatusBubble(plan.error, true);
-        if (aiState.convoActive) speakPersian(plan.error, resumeConversationAfterReply);
+        setOrbState('error');
+        if (aiState.convoActive) {
+          startedSpeaking = true;
+          speakPersian(plan.error, resumeConversationAfterReply);
+        }
       } else {
         renderPlanCard(plan, appState, text);
         if (aiState.convoActive) {
@@ -2222,19 +2231,41 @@
                   ? (plan.title || 'پاسخ استعلام آماده است.')
                   : 'مورد بررسی و روی صفحه نمایش داده شد.';
           if (!['audit_ledger', 'daily_briefing', 'customer_ledger', 'add_reminder'].includes(plan.intent)) {
+            startedSpeaking = true;
             speakPersian(spokenSummary, resumeConversationAfterReply);
+          } else {
+            startedSpeaking = true; // card calls speakPersian internally
           }
+        } else {
+          setOrbState('idle');
         }
+      }
+      if (!startedSpeaking && orbState === 'thinking') {
+        setOrbState('idle');
       }
     } catch (err) {
       loader.remove();
+      setOrbState('error');
       if (err && err.message === 'GROQ_KEY_MISSING') {
         ensureGroqKeyPresent();
+        if (aiState.convoActive) setConversationMode(false);
       } else {
         appendBotStatusBubble(err.message || 'خطا در پردازش دستور. لطفاً مجدداً تلاش کنید.', true);
+        if (aiState.convoActive && aiState.isOpen) {
+          aiState.convoConsecutiveErrors += 1;
+          if (aiState.convoConsecutiveErrors < 3) {
+            resumeConversationAfterReply(1400);
+          } else {
+            appendBotStatusBubble('به دلیل چند خطای پیاپی، حالت مکالمه متوقف شد.', true);
+            setConversationMode(false);
+          }
+        }
       }
     } finally {
       aiState.isBusy = false;
+      if (orbState === 'thinking' && !aiState.isRecording) {
+        setOrbState('idle');
+      }
     }
   }
 
@@ -2349,6 +2380,7 @@
           const cleanTranscript = String(transcript || '').trim();
           if (!cleanTranscript) {
             aiState.convoConsecutiveErrors += 1;
+            setOrbState('idle');
             if (aiState.convoActive && aiState.isOpen && aiState.convoConsecutiveErrors < 3) {
               appendBotStatusBubble('صدای واضحی دریافت نشد؛ دوباره گوش می‌دهم...', false);
               resumeConversationAfterReply(1100);
@@ -2365,6 +2397,7 @@
         } catch (err) {
           loader.remove();
           aiState.isBusy = false;
+          setOrbState('error');
           appendBotStatusBubble(err.message || 'خطا در تبدیل صوت به متن.', true);
           if (aiState.convoActive && aiState.isOpen) {
             if (err && (err.message === 'GROQ_KEY_MISSING' || String(err.message || '').includes('401'))) {
@@ -2707,15 +2740,19 @@
 
     function bindOrbInteractions() {
     $('ai-orb-btn')?.addEventListener('click', () => {
+      if (aiState.convoActive) {
+        setConversationMode(false);
+        return;
+      }
       if (currentCloudAudio || (window.speechSynthesis && window.speechSynthesis.speaking)) {
         stopSpeaking();
         return;
       }
       if (aiState.isRecording) {
         stopVoiceRecording(false);
-      } else {
-        startVoiceRecording();
+        return;
       }
+      setConversationMode(true);
     });
     document.addEventListener('visibilitychange', () => {
       if (document.hidden) {
@@ -2728,10 +2765,20 @@
 
   window.AbanAI = {
     matchInstantCommand,
+    handleUserCommand,
+    setConversationMode,
+    setTtsEnabled,
     getOrbState,
     setOrbState,
     startOrbLoop,
-    stopOrbLoop
+    stopOrbLoop,
+    getStatus: () => ({
+      isBusy: aiState.isBusy,
+      isRecording: aiState.isRecording,
+      convoActive: aiState.convoActive,
+      convoConsecutiveErrors: aiState.convoConsecutiveErrors,
+      orbState
+    })
   };
 
   document.addEventListener('DOMContentLoaded', () => {
