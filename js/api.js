@@ -17,7 +17,7 @@ window.AbanAPI = (function () {
   const AI_PROVIDER_STORAGE_KEY = 'ABAN_AI_PROVIDER';
   const GEMINI_STORAGE_KEY = 'ABAN_GEMINI_API_KEY';
   const GEMINI_TTS_ENABLED_KEY = 'aban_gemini_tts_enabled';
-  const GEMINI_TTS_MODELS = ['gemini-3.8-flash-lite-tts', 'gemini-3.8-flash-tts'];
+  const GEMINI_TTS_MODELS = ['gemini-3.8-flash-lite-tts', 'gemini-3.8-flash-tts', 'gemini-2.5-flash-preview-tts'];
   const DEFAULT_GEMINI_TTS_VOICE = 'Kore';
 
   const GEMINI_MODEL_STORAGE_KEY = 'ABAN_GEMINI_MODEL';

@@ -210,6 +210,318 @@
     if (!enabled) stopSpeaking();
   }
 
+
+  // =====================================================================
+  // v9.0 ULTRON-INSPIRED NEURAL ORB ENGINE & INSTANT COMMAND ROUTER
+  // =====================================================================
+  const ORB_LABELS = {
+    idle: 'آماده',
+    listening: 'در حال گوش دادن...',
+    thinking: 'در حال فکر کردن...',
+    speaking: 'در حال صحبت...',
+    error: 'خطا! دوباره تلاش کنید'
+  };
+
+  let orbState = 'idle';
+  let orbRafId = null;
+  let orbPhase = 0;
+  let orbAudioLevel = 0;
+  let orbErrorTimer = null;
+
+  function getOrbState() {
+    return orbState;
+  }
+
+  function setOrbState(nextState, customLabel) {
+    const valid = Object.prototype.hasOwnProperty.call(ORB_LABELS, nextState) ? nextState : 'idle';
+    orbState = valid;
+    if (orbErrorTimer) {
+      clearTimeout(orbErrorTimer);
+      orbErrorTimer = null;
+    }
+    const stage = $('ai-orb-stage');
+    const pill = $('ai-state-pill');
+    if (stage) stage.setAttribute('data-state', valid);
+    if (pill) {
+      pill.setAttribute('data-state', valid);
+      pill.textContent = customLabel || ORB_LABELS[valid];
+    }
+    if (valid === 'error') {
+      orbErrorTimer = setTimeout(() => {
+        if (orbState === 'error') {
+          setOrbState(aiState.isRecording ? 'listening' : 'idle');
+        }
+      }, 1800);
+    }
+    if (aiState.isOpen && !document.hidden) {
+      startOrbLoop();
+    }
+  }
+
+  function stopOrbLoop() {
+    if (orbRafId !== null && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(orbRafId);
+    }
+    orbRafId = null;
+  }
+
+  function renderOrbFrame() {
+    const canvas = $('ai-neural-orb');
+    if (!canvas || !aiState.isOpen || (typeof document !== 'undefined' && document.hidden)) {
+      stopOrbLoop();
+      return;
+    }
+    const ctx = canvas.getContext && canvas.getContext('2d');
+    if (!ctx) {
+      stopOrbLoop();
+      return;
+    }
+    const w = canvas.width || 128;
+    const h = canvas.height || 128;
+    const cx = w / 2;
+    const cy = h / 2;
+    ctx.clearRect(0, 0, w, h);
+
+    // Smooth energy & phase step per state
+    const targetLevel =
+      orbState === 'listening'
+        ? Math.min(1, Math.max(0.12, orbAudioLevel))
+        : orbState === 'speaking'
+          ? 0.35 + Math.abs(Math.sin(orbPhase * 3.1)) * 0.45
+          : orbState === 'thinking'
+            ? 0.42
+            : orbState === 'error'
+              ? 0.55
+              : 0.08 + Math.sin(orbPhase * 1.1) * 0.04;
+    orbAudioLevel = orbAudioLevel * 0.8 + (orbState === 'listening' ? orbAudioLevel : targetLevel) * 0.2;
+    orbPhase += orbState === 'thinking' ? 0.07 : orbState === 'speaking' ? 0.055 : orbState === 'listening' ? 0.045 : 0.022;
+
+    const palette =
+      orbState === 'listening'
+        ? { core: '34, 211, 238', ring: '103, 232, 249', glow: '8, 145, 178' }
+        : orbState === 'thinking'
+          ? { core: '245, 198, 92', ring: '253, 230, 138', glow: '180, 132, 36' }
+          : orbState === 'speaking'
+            ? { core: '52, 211, 153', ring: '110, 231, 183', glow: '5, 150, 105' }
+            : orbState === 'error'
+              ? { core: '248, 113, 113', ring: '252, 165, 165', glow: '185, 28, 28' }
+              : { core: '45, 212, 191', ring: '94, 234, 212', glow: '13, 148, 136' };
+
+    const radius = 22 + targetLevel * 12;
+
+    // Outer ambient glow
+    const grad = ctx.createRadialGradient(cx, cy, radius * 0.15, cx, cy, radius * 2.15);
+    grad.addColorStop(0, `rgba(${palette.core}, 0.92)`);
+    grad.addColorStop(0.45, `rgba(${palette.glow}, 0.36)`);
+    grad.addColorStop(1, `rgba(${palette.glow}, 0)`);
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius * 2.15, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Dual rotating orbital rings
+    for (let rIdx = 0; rIdx < 2; rIdx += 1) {
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate(orbPhase * (rIdx === 0 ? 1 : -1.35) + rIdx * 1.1);
+      ctx.strokeStyle = `rgba(${palette.ring}, ${rIdx === 0 ? 0.65 : 0.42})`;
+      ctx.lineWidth = rIdx === 0 ? 2 : 1.5;
+      ctx.beginPath();
+      const rx = radius * (rIdx === 0 ? 1.45 : 1.25);
+      const ry = radius * (rIdx === 0 ? 0.58 : 0.92);
+      ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Listening / speaking reactive particles
+    const count = 10;
+    for (let i = 0; i < count; i += 1) {
+      const ang = (i / count) * Math.PI * 2 + orbPhase * (orbState === 'thinking' ? 1.8 : 0.9);
+      const dist = radius * 1.22 + Math.sin(orbPhase * 2.4 + i) * (3 + targetLevel * 6);
+      const px = cx + Math.cos(ang) * dist;
+      const py = cy + Math.sin(ang) * dist;
+      ctx.fillStyle = `rgba(${palette.ring}, ${0.55 + Math.abs(Math.sin(orbPhase + i)) * 0.4})`;
+      ctx.beginPath();
+      ctx.arc(px, py, orbState === 'speaking' ? 2.4 : 1.9, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Inner bright core
+    ctx.fillStyle = `rgba(${palette.core}, 0.95)`;
+    ctx.beginPath();
+    ctx.arc(cx, cy, Math.max(10, radius * 0.56), 0, Math.PI * 2);
+    ctx.fill();
+
+    orbRafId = requestAnimationFrame(renderOrbFrame);
+  }
+
+  function startOrbLoop() {
+    if (orbRafId !== null) return;
+    if (typeof requestAnimationFrame !== 'function') return;
+    orbRafId = requestAnimationFrame(renderOrbFrame);
+  }
+
+  function appendInstantBubble(htmlText, spokenText) {
+    const box = $('ai-chat-messages');
+    if (box) {
+      const wrap = document.createElement('div');
+      wrap.className = 'ai-msg bot';
+      wrap.innerHTML = `<div class="ai-msg-bubble"><span class="ai-instant-badge">⚡ فوری</span><br>${htmlText}</div>`;
+      box.appendChild(wrap);
+      scrollToBottom();
+    }
+    if (spokenText) {
+      speakPersian(spokenText, () => {
+        if (aiState.convoActive) resumeConversationAfterReply();
+      });
+    } else if (aiState.convoActive) {
+      resumeConversationAfterReply();
+    }
+  }
+
+  function findFuzzyCustomer(rawName, customers = []) {
+    const q = normalizeFa(rawName);
+    if (!q || q.length < 2) return null;
+    let exact = customers.find((c) => normalizeFa(c['نام مشتری']) === q);
+    if (exact) return exact;
+    let partial = customers.find((c) => normalizeFa(c['نام مشتری']).includes(q) || q.includes(normalizeFa(c['نام مشتری'])));
+    return partial || null;
+  }
+
+  function matchInstantCommand(rawText, appState = {}) {
+    const raw = String(rawText || '').trim();
+    if (!raw) return null;
+    const norm = normalizeFa(raw).replace(/[؟?!.,،؛:]+/g, ' ').replace(/\s+/g, ' ').trim();
+
+    // Assistant controls
+    if (/^(ساکت|ساکت شو|قطع صدا|صدا را قطع کن|صدا قطع|خاموش کن|هیس)$/.test(norm)) {
+      return { type: 'control', action: 'stop_speaking', reply: 'صدا متوقف شد.' };
+    }
+    if (/^(شروع مکالمه|حالت مکالمه|مکالمه رو شروع کن|مکالمه فعال)$/.test(norm)) {
+      return { type: 'control', action: 'start_convo', reply: 'حالت مکالمه فعال شد.' };
+    }
+    if (/^(پایان مکالمه|توقف مکالمه|مکالمه را ببند|مکالمه خاموش)$/.test(norm)) {
+      return { type: 'control', action: 'stop_convo', reply: 'حالت مکالمه متوقف شد.' };
+    }
+    if (/^(پاک کردن چت|پاکسازی چت|چت جدید|شروع مجدد چت)$/.test(norm)) {
+      return { type: 'control', action: 'clear_chat', reply: 'تاریخچه چت پاک شد.' };
+    }
+
+    // Navigation commands
+    const navRules = [
+      { re: /^(برو به فاکتور|صفحه فاکتور|فاکتور جدید|ثبت فاکتور|فاکتور)$/, view: 'invoice', label: 'فاکتور' },
+      { re: /^(برو به مشتری ها|برو به مشتریها|صفحه مشتری ها|صفحه مشتریها|لیست مشتری ها|مشتری ها|مشتریها)$/, view: 'customers', label: 'مشتری‌ها' },
+      { re: /^(برو به تحویل|لیست تحویل|صفحه تحویل|ارسالی ها|ارسالیها|تحویل)$/, view: 'deliveries', label: 'لیست تحویل' },
+      { re: /^(برو به کاتالوگ|صفحه کاتالوگ|کاتالوگ|محصولات|کالاها|قیمت ها|قیمتها)$/, view: 'catalog', label: 'کاتالوگ کالا' },
+      { re: /^(برو به گردش حساب|گردش حساب|تراکنش ها|تراکنشها|صفحه حساب ها)$/, view: 'transactions', label: 'گردش حساب' },
+      { re: /^(برو به داشبورد|داشبورد|صفحه اصلی|خانه)$/, view: 'dashboard', label: 'داشبورد' }
+    ];
+    for (const rule of navRules) {
+      if (rule.re.test(norm)) {
+        return { type: 'nav', view: rule.view, label: rule.label, reply: `به صفحه ${rule.label} رفتم.` };
+      }
+    }
+    if (/^(سینک|سینک شیت|بروزرسانی|به روزرسانی|اپدیت شیت|آپدیت شیت)$/.test(norm)) {
+      return { type: 'action', action: 'sync', reply: 'در حال همگام‌سازی با گوگل شیت...' };
+    }
+    if (/^(قفل برنامه|قفل کن|برنامه را قفل کن)$/.test(norm)) {
+      return { type: 'action', action: 'lock', reply: 'برنامه قفل شد.' };
+    }
+
+    // Instant deterministic read queries
+    if (/^(گزارش امروز|فروش امروز|گزارش روزانه|خلاصه امروز)$/.test(norm)) {
+      return { type: 'query', action: 'daily_briefing' };
+    }
+    if (/^(مغایرت ها|مغایرتها|مغایرت گیری|مغایرتگیری|بررسی حساب|بررسی حساب ها|بررسی حسابها|حسابرسی)$/.test(norm)) {
+      return { type: 'query', action: 'audit' };
+    }
+    if (/^(یادآوری ها|یادآوریها|پیگیری ها|پیگیریها)$/.test(norm)) {
+      return { type: 'query', action: 'reminders' };
+    }
+    if (/^(بدهکاران|بدهکارترین مشتری ها|بدهکارترین مشتریها|لیست بدهکاران|بدهکارترین ها)$/.test(norm)) {
+      return { type: 'query', action: 'top_debtors' };
+    }
+
+    // Customer balance lookup: «مانده حساب [نام]» / «حساب [نام]» / «چقدر بدهکاره [نام]»
+    const balMatch = norm.match(/^(?:مانده حساب|وضعیت حساب|مانده|بدهی|چقدر بدهکاره|حساب)\s+(.+)$/);
+    if (balMatch && balMatch[1]) {
+      const cust = findFuzzyCustomer(balMatch[1], appState.customers || []);
+      if (cust) {
+        return { type: 'query', action: 'customer_ledger', customer: cust };
+      }
+    }
+
+    return null;
+  }
+
+  function renderTopDebtorsInstant(appState) {
+    const customers = Array.isArray(appState.customers) ? appState.customers : [];
+    const debtors = customers
+      .map((c) => ({ name: c['نام مشتری'] || '—', bal: Number(c['مانده حساب (تومان)'] || 0) }))
+      .filter((x) => x.bal > 0)
+      .sort((a, b) => b.bal - a.bal)
+      .slice(0, 5);
+    if (debtors.length === 0) {
+      appendInstantBubble('مشتری بدهکاری ثبت نشده است.', 'مشتری بدهکاری ثبت نشده است.');
+      return;
+    }
+    const rows = debtors
+      .map((d, i) => `${i + 1}. <strong>${escapeHtml(d.name)}</strong>: ${Number(d.bal).toLocaleString('fa-IR')} تومان`)
+      .join('<br>');
+    const spoken = `بدهکارترین مشتری، ${debtors[0].name} با مانده ${Number(debtors[0].bal).toLocaleString('fa-IR')} تومان است.`;
+    appendInstantBubble(`<strong>بدهکارترین مشتری‌ها:</strong><br>${rows}`, spoken);
+  }
+
+  function executeInstantCommand(cmd, appState) {
+    if (cmd.type === 'control') {
+      if (cmd.action === 'stop_speaking') {
+        stopSpeaking();
+        appendInstantBubble(cmd.reply, null);
+      } else if (cmd.action === 'start_convo') {
+        setConversationMode(true);
+      } else if (cmd.action === 'stop_convo') {
+        setConversationMode(false);
+        appendInstantBubble(cmd.reply, null);
+      } else if (cmd.action === 'clear_chat') {
+        const box = $('ai-chat-messages');
+        if (box) box.innerHTML = '';
+        appendInstantBubble('تاریخچه چت پاک شد. چطور می‌تونم کمکت کنم؟', cmd.reply);
+      }
+      return;
+    }
+    if (cmd.type === 'nav') {
+      const btn = document.querySelector(`[data-view="${cmd.view}"]`);
+      if (btn) btn.click();
+      appendInstantBubble(escapeHtml(cmd.reply), cmd.reply);
+      return;
+    }
+    if (cmd.type === 'action') {
+      if (cmd.action === 'sync') {
+        $('btn-sync-now')?.click();
+        appendInstantBubble(escapeHtml(cmd.reply), cmd.reply);
+      } else if (cmd.action === 'lock') {
+        stopSpeaking();
+        setConversationMode(false);
+        $('btn-lock-app')?.click();
+      }
+      return;
+    }
+    if (cmd.type === 'query') {
+      if (cmd.action === 'daily_briefing') {
+        renderDailyBriefingCard(appState);
+      } else if (cmd.action === 'audit') {
+        renderAuditCard(appState);
+      } else if (cmd.action === 'reminders') {
+        renderRemindersCard();
+      } else if (cmd.action === 'top_debtors') {
+        renderTopDebtorsInstant(appState);
+      } else if (cmd.action === 'customer_ledger' && cmd.customer) {
+        renderCustomerLedgerCard(cmd.customer, appState);
+      }
+    }
+  }
+
   function stopSpeaking() {
     speakRequestSeq += 1;
     if (currentCloudAudio) {
@@ -229,6 +541,7 @@
       if ('speechSynthesis' in window) window.speechSynthesis.cancel();
     } catch (e) {}
     $('ai-tts-stop-btn')?.classList.add('hidden');
+    if (typeof setOrbState === 'function' && !aiState.isRecording && !aiState.isBusy) setOrbState('idle');
   }
 
   function findPersianVoice() {
@@ -258,7 +571,7 @@
     utter.rate = 0.98;
     if (faVoice) utter.voice = faVoice;
     const stopBtn = $('ai-tts-stop-btn');
-    utter.onstart = () => stopBtn?.classList.remove('hidden');
+    utter.onstart = () => { stopBtn?.classList.remove('hidden'); setOrbState('speaking'); };
     utter.onend = finish;
     utter.onerror = finish;
     window.speechSynthesis.speak(utter);
@@ -391,6 +704,7 @@
             speakWithBrowserFallback(clean, onDone);
           }
         };
+        setOrbState('speaking');
         audio.play().catch(() => {
           done();
           if (mySeq === speakRequestSeq) {
@@ -495,6 +809,7 @@
           sumSq += v * v;
         }
         const rms = Math.sqrt(sumSq / data.length);
+        orbAudioLevel = Math.min(1, rms * 10);
         const now = Date.now();
 
         if (!calibrated) {
@@ -1867,20 +2182,10 @@
     }
 
     const appStateEarly = window.AbanApp ? window.AbanApp.getState() : { customers: [], items: [], transactions: [] };
-    const normShort = normalizeFa(text);
-    if (/^(گزارش امروز|گزارش روزانه|خلاصه امروز)$/.test(normShort)) {
+    const instantCmd = matchInstantCommand(text, appStateEarly);
+    if (instantCmd) {
       appendUserBubble(text, fromVoice);
-      renderDailyBriefingCard(appStateEarly);
-      return;
-    }
-    if (/^(مغایرت گیری|مغایرتگیری|بررسی حساب|حسابرسی)$/.test(normShort)) {
-      appendUserBubble(text, fromVoice);
-      renderAuditCard(appStateEarly);
-      return;
-    }
-    if (/^(یادآوری ها|یادآوریها|پیگیری ها|پیگیریها)$/.test(normShort)) {
-      appendUserBubble(text, fromVoice);
-      renderRemindersCard();
+      executeInstantCommand(instantCmd, appStateEarly);
       return;
     }
 
@@ -1888,6 +2193,7 @@
 
     aiState.isBusy = true;
     appendUserBubble(text, fromVoice);
+    setOrbState('thinking');
     const loader = appendLoadingBubble('در حال تحلیل هوشمند دستور و محاسبه دقیق...');
 
     try {
@@ -2011,6 +2317,7 @@
       aiState.recordingCancelled = false;
       aiState.isRecording = true;
       aiState.recordStartTime = Date.now();
+      setOrbState('listening');
 
       recorder.ondataavailable = (ev) => {
         if (ev.data && ev.data.size > 0) {
@@ -2029,6 +2336,7 @@
         const audioBlob = new Blob(chunks, { type: blobType });
         const loader = appendLoadingBubble('🎙️ در حال تبدیل ویس فارسی به متن (Groq Whisper)...');
         aiState.isBusy = true;
+        setOrbState('thinking');
 
         try {
           const appState = window.AbanApp ? window.AbanApp.getState() : { customers: [], items: [] };
@@ -2285,7 +2593,11 @@
       const trimmedGroqKey = String(inp?.value || '').trim();
       const trimmedGemKey = String(gemKeyInp?.value || '').trim();
       if (trimmedGroqKey) AbanAPI.saveGroqApiKey(trimmedGroqKey);
-      if (trimmedGemKey) AbanAPI.saveGeminiApiKey(trimmedGemKey);
+      if (trimmedGemKey) {
+        AbanAPI.saveGeminiApiKey(trimmedGemKey);
+        ttsWarnedNoPersianVoice = false;
+        ttsCloudFallbackNoticed = false;
+      }
       AbanAPI.saveGeminiModel(gemModelSel?.value || 'gemini-3.8-flash');
       if (typeof AbanAPI.setGeminiTtsEnabled === 'function') AbanAPI.setGeminiTtsEnabled(Boolean($('ai-gemini-tts-toggle')?.checked));
 
@@ -2310,6 +2622,10 @@
     }
 
     $('ai-test-tts-btn')?.addEventListener('click', () => {
+      const unsavedGemKey = String($('ai-gemini-key-input')?.value || '').trim();
+      if (unsavedGemKey && typeof AbanAPI.saveGeminiApiKey === 'function') {
+        AbanAPI.saveGeminiApiKey(unsavedGemKey);
+      }
       const geminiKey = AbanAPI.getGeminiApiKey ? AbanAPI.getGeminiApiKey() : '';
       const cloudOn = $('ai-gemini-tts-toggle') ? Boolean($('ai-gemini-tts-toggle').checked) : true;
       if (typeof AbanAPI.setGeminiTtsEnabled === 'function') AbanAPI.setGeminiTtsEnabled(cloudOn);
@@ -2389,5 +2705,37 @@
     });
   }
 
-  document.addEventListener('DOMContentLoaded', initAssistantUI);
+    function bindOrbInteractions() {
+    $('ai-orb-btn')?.addEventListener('click', () => {
+      if (currentCloudAudio || (window.speechSynthesis && window.speechSynthesis.speaking)) {
+        stopSpeaking();
+        return;
+      }
+      if (aiState.isRecording) {
+        stopVoiceRecording(false);
+      } else {
+        startVoiceRecording();
+      }
+    });
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) {
+        stopOrbLoop();
+      } else if (aiState.isOpen) {
+        startOrbLoop();
+      }
+    });
+  }
+
+  window.AbanAI = {
+    matchInstantCommand,
+    getOrbState,
+    setOrbState,
+    startOrbLoop,
+    stopOrbLoop
+  };
+
+  document.addEventListener('DOMContentLoaded', () => {
+    initAssistantUI();
+    bindOrbInteractions();
+  });
 })();

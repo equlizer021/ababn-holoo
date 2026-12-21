@@ -10,7 +10,7 @@
     href="https://fonts.googleapis.com/css2?family=Vazirmatn:wght@300;400;500;600;700;800;900&display=swap"
     rel="stylesheet"
   />
-  <link rel="stylesheet" href="styles.css" />
+  <link rel="stylesheet" href="styles.css?v=9.0" />
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js" defer></script>
 </head>
 <body>
@@ -1005,6 +1005,7 @@
     title="عمو حسابدار — دستیار صوتی و متنی آبان کلکتور"
   >
     <span class="ai-fab-ring"></span>
+    <span class="ai-fab-orb" aria-hidden="true"></span>
     <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
       <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"></path>
       <path d="M19 10v2a7 7 0 0 1-14 0v-2"></path>
@@ -1201,6 +1202,16 @@
       </div>
     </div>
 
+    <div id="ai-orb-stage" class="ai-orb-stage" data-state="idle">
+      <button type="button" id="ai-orb-btn" class="ai-orb-btn" aria-label="لمس گوی برای شروع یا توقف صحبت" title="لمس کنید: صحبت / توقف صدا">
+        <canvas id="ai-neural-orb" width="128" height="128"></canvas>
+      </button>
+      <div class="ai-orb-meta">
+        <span id="ai-state-pill" class="ai-state-pill" data-state="idle">آماده</span>
+        <span class="ai-orb-hint">لمس گوی: صحبت / قطع صدا</span>
+      </div>
+    </div>
+
     <div id="ai-chat-messages" class="ai-chat-messages"></div>
 
     <div id="ai-quick-chips" class="ai-quick-chips"></div>
@@ -1257,9 +1268,9 @@
   <!-- Dedicated Print Mount for @media print -->
   <div id="dedicated-print-mount"></div>
 
-  <script src="js/data.js"></script>
-  <script src="js/api.js"></script>
-  <script src="js/app.js"></script>
-  <script src="js/ai-assistant.js"></script>
+  <script src="js/data.js?v=9.0"></script>
+  <script src="js/api.js?v=9.0"></script>
+  <script src="js/app.js?v=9.0"></script>
+  <script src="js/ai-assistant.js?v=9.0"></script>
 </body>
 </html>
