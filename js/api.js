@@ -383,7 +383,7 @@ window.AbanAPI = (function () {
 
       if (res.ok) {
         const text = await res.text();
-        const json = JSON.parse(text);
+        const json = safeParseJson(text, 'پاسخ نامعتبر از وب‌سرویس گوگل شیت دریافت شد.');
         if (json && (json.status === 'ok' || json.success === true || json.customers || json.data)) {
           return json.data && json.data.customers ? { status: 'ok', ...json.data } : json;
         }
@@ -410,7 +410,7 @@ window.AbanAPI = (function () {
         throw postErr || new Error(`HTTP ${resGet.status}`);
       }
       const text = await resGet.text();
-      const json = JSON.parse(text);
+      const json = safeParseJson(text, 'پاسخ نامعتبر یا ناقص از وب‌سرویس گوگل شیت دریافت شد.');
       if (json && (json.status === 'ok' || json.success === true || json.customers || json.data)) {
         return json.data && json.data.customers ? { status: 'ok', ...json.data } : json;
       }
@@ -959,13 +959,28 @@ window.AbanAPI = (function () {
     ].join('\n');
   }
 
+  function safeParseJson(rawText, fallbackMessage = 'پاسخ نامعتبر یا ناقص از سرور دریافت شد.') {
+    const str = String(rawText || '').trim();
+    if (!str) {
+      throw new Error(fallbackMessage);
+    }
+    if (/^<!doctype\s+html|^<html/i.test(str)) {
+      throw new Error('سرور به‌جای داده JSON، صفحه HTML برگرداند. نشانی وب‌سرویس یا دسترسی اینترنت را بررسی کنید.');
+    }
+    try {
+      return JSON.parse(str);
+    } catch (e) {
+      throw new Error(fallbackMessage);
+    }
+  }
+
   function extractJsonObject(rawText) {
     const cleaned = String(rawText || '').trim().replace(/^```json\s*/i, '').replace(/```\s*$/, '').trim();
     try {
       return JSON.parse(cleaned);
     } catch (e) {
       const m = cleaned.match(/\{[\s\S]*\}/);
-      if (m) return JSON.parse(m[0]);
+      if (m) return safeParseJson(m[0], 'فرمت پاسخ هوش مصنوعی ناقص یا قابل پردازش نبود. لطفاً دستور را واضح‌تر بگویید.');
       throw new Error('فرمت پاسخ هوش مصنوعی قابل پردازش نبود. لطفاً دستور را واضح‌تر بنویسید.');
     }
   }

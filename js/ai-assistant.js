@@ -29,6 +29,7 @@
     recordTimerId: null,
     recordingCancelled: false,
     convoActive: false,
+    convoConsecutiveErrors: 0,
     vadAudioCtx: null,
     vadRafId: null,
     vadMaxTimerId: null,
@@ -245,6 +246,15 @@
     window.speechSynthesis.speak(utter);
   }
 
+  function warnNoPersianVoiceOnce() {
+    if (ttsWarnedNoPersianVoice) return;
+    ttsWarnedNoPersianVoice = true;
+    appendBotStatusBubble(
+      'روی این مرورگر/دستگاه صدای فارسی (fa-IR) نصب یا فعال نیست؛ پاسخ‌ها را فعلاً متنی نمایش می‌دهم و مکالمه متوقف نمی‌شود. برای فعال‌سازی صدا: در اندروید از مسیر Settings > Text-to-speech > Google > Persian، در آیفون از Settings > Accessibility > Spoken Content > Voices > Persian و در ویندوز از Time & Language > Speech بسته زبان فارسی را دانلود کنید.',
+      false
+    );
+  }
+
   function speakPersian(text, onDone) {
     const finishLater = () => {
       if (typeof onDone === 'function') setTimeout(onDone, 950);
@@ -254,10 +264,7 @@
       return;
     }
     if (!('speechSynthesis' in window)) {
-      if (!ttsWarnedNoPersianVoice) {
-        ttsWarnedNoPersianVoice = true;
-        appendBotStatusBubble('مرورگر شما از پخش صوت (speechSynthesis) پشتیبانی نمی‌کند؛ پاسخ‌ها متنی نمایش داده می‌شوند.', false);
-      }
+      warnNoPersianVoiceOnce();
       finishLater();
       return;
     }
@@ -272,50 +279,57 @@
       const voices = window.speechSynthesis.getVoices ? window.speechSynthesis.getVoices() : [];
       const faVoice = findPersianVoice();
 
+      if (faVoice) {
+        doSpeakText(clean, faVoice, onDone);
+        return;
+      }
+
       if (voices.length === 0) {
         let handled = false;
-        const attempt = () => {
+        let retryTimer = null;
+        let finalTimer = null;
+        const cleanup = () => {
+          window.speechSynthesis.removeEventListener?.('voiceschanged', onVoices);
+          if (retryTimer) clearTimeout(retryTimer);
+          if (finalTimer) clearTimeout(finalTimer);
+        };
+        const finalize = (allowWait) => {
           if (handled) return;
-          handled = true;
-          window.speechSynthesis.removeEventListener?.('voiceschanged', attempt);
           const loadedFa = findPersianVoice();
           if (loadedFa) {
+            handled = true;
+            cleanup();
             doSpeakText(clean, loadedFa, onDone);
-          } else {
-            if (!ttsWarnedNoPersianVoice) {
-              ttsWarnedNoPersianVoice = true;
-              appendBotStatusBubble('روی این مرورگر/دستگاه صدای فارسی نصب نیست، برای همین پاسخ‌ها را فقط متنی نمایش می‌دهم.', false);
-            }
-            finishLater();
+            return;
           }
+          if (allowWait) return;
+          handled = true;
+          cleanup();
+          warnNoPersianVoiceOnce();
+          finishLater();
         };
-        window.speechSynthesis.addEventListener?.('voiceschanged', attempt);
-        setTimeout(attempt, 700);
+        const onVoices = () => finalize(false);
+        window.speechSynthesis.addEventListener?.('voiceschanged', onVoices);
+        retryTimer = setTimeout(() => finalize(true), 450);
+        finalTimer = setTimeout(() => finalize(false), 1800);
         return;
       }
 
-      if (!faVoice) {
-        if (!ttsWarnedNoPersianVoice) {
-          ttsWarnedNoPersianVoice = true;
-          appendBotStatusBubble('روی این مرورگر/دستگاه صدای فارسی نصب نیست، برای همین پاسخ‌ها را فقط متنی نمایش می‌دهم.', false);
-        }
-        finishLater();
-        return;
-      }
-
-      doSpeakText(clean, faVoice, onDone);
+      warnNoPersianVoiceOnce();
+      finishLater();
     } catch (e) {
       finishLater();
     }
   }
 
-  function resumeConversationAfterReply() {
+  function resumeConversationAfterReply(delayMs = 350) {
     if (!aiState.convoActive || !aiState.isOpen || aiState.isBusy || aiState.isRecording) return;
+    const waitMs = Math.max(200, Number(delayMs) || 350);
     setTimeout(() => {
       if (aiState.convoActive && aiState.isOpen && !aiState.isBusy && !aiState.isRecording) {
         startVoiceRecording();
       }
-    }, 350);
+    }, waitMs);
   }
 
   function cleanupVadResources() {
@@ -337,12 +351,22 @@
     aiState.vadLastSoundAt = 0;
   }
 
-  function attachConversationVad(stream) {
+  async function attachConversationVad(stream) {
     cleanupVadResources();
     const AudioCtx = window.AudioContext || window.webkitAudioContext;
     if (!AudioCtx) return;
     try {
       const ctx = new AudioCtx();
+      if (ctx.state === 'suspended') {
+        try {
+          await ctx.resume();
+        } catch (resumeErr) {}
+      }
+      if (!aiState.isRecording || !aiState.convoActive) {
+        try { ctx.close(); } catch (e) {}
+        return;
+      }
+
       const source = ctx.createMediaStreamSource(stream);
       const analyser = ctx.createAnalyser();
       analyser.fftSize = 1024;
@@ -352,6 +376,15 @@
       aiState.vadAudioCtx = ctx;
       aiState.vadSpeechDetected = false;
       aiState.vadLastSoundAt = Date.now();
+
+      // Lightweight ambient noise calibration over the first ~350ms
+      const CALIBRATION_MS = 350;
+      const MIN_THRESHOLD = 0.018;
+      const MAX_THRESHOLD = 0.11;
+      const startedAt = Date.now();
+      const noiseSamples = [];
+      let dynamicThreshold = 0.028;
+      let calibrated = false;
 
       // Safety cap: stop after 20s in noisy environments
       aiState.vadMaxTimerId = setTimeout(() => {
@@ -374,7 +407,20 @@
         const rms = Math.sqrt(sumSq / data.length);
         const now = Date.now();
 
-        if (rms > 0.028) {
+        if (!calibrated) {
+          noiseSamples.push(rms);
+          if (now - startedAt >= CALIBRATION_MS) {
+            noiseSamples.sort((a, b) => a - b);
+            const medianNoise = noiseSamples[Math.floor(noiseSamples.length / 2)] || 0;
+            dynamicThreshold = Math.min(MAX_THRESHOLD, Math.max(MIN_THRESHOLD, medianNoise * 2.6 + 0.012));
+            calibrated = true;
+            aiState.vadLastSoundAt = now;
+          }
+          aiState.vadRafId = requestAnimationFrame(tick);
+          return;
+        }
+
+        if (rms > dynamicThreshold) {
           aiState.vadSpeechDetected = true;
           aiState.vadLastSoundAt = now;
         } else if (aiState.vadSpeechDetected && now - aiState.vadLastSoundAt > 1600) {
@@ -403,6 +449,7 @@
         setConversationMode(false);
         return;
       }
+      aiState.convoConsecutiveErrors = 0;
       setTtsEnabled(true);
       appendBotStatusBubble('🎧 حالت مکالمه فعال شد؛ صحبت کنید و پس از مکث کوتاه به‌صورت خودکار ارسال و پاسخ داده می‌شود.', false);
       startVoiceRecording();
@@ -1721,7 +1768,13 @@
   // =========================================================================
   async function handleUserCommand(rawText, { fromVoice = false } = {}) {
     const text = String(rawText || '').trim();
-    if (!text || aiState.isBusy) return;
+    if (aiState.isBusy) return;
+    if (!text) {
+      if (aiState.convoActive && aiState.isOpen) {
+        resumeConversationAfterReply(900);
+      }
+      return;
+    }
 
     const appStateEarly = window.AbanApp ? window.AbanApp.getState() : { customers: [], items: [], transactions: [] };
     const normShort = normalizeFa(text);
@@ -1895,11 +1948,39 @@
           });
           loader.remove();
           aiState.isBusy = false;
-          await handleUserCommand(transcript, { fromVoice: true });
+          const cleanTranscript = String(transcript || '').trim();
+          if (!cleanTranscript) {
+            aiState.convoConsecutiveErrors += 1;
+            if (aiState.convoActive && aiState.isOpen && aiState.convoConsecutiveErrors < 3) {
+              appendBotStatusBubble('صدای واضحی دریافت نشد؛ دوباره گوش می‌دهم...', false);
+              resumeConversationAfterReply(1100);
+            } else if (aiState.convoActive && aiState.convoConsecutiveErrors >= 3) {
+              appendBotStatusBubble('چند بار پیاپی صدای واضحی دریافت نشد؛ حالت مکالمه متوقف شد.', true);
+              setConversationMode(false);
+            } else {
+              appendBotStatusBubble('صدای واضحی دریافت نشد. لطفاً دوباره امتحان کنید.', true);
+            }
+            return;
+          }
+          aiState.convoConsecutiveErrors = 0;
+          await handleUserCommand(cleanTranscript, { fromVoice: true });
         } catch (err) {
           loader.remove();
           aiState.isBusy = false;
           appendBotStatusBubble(err.message || 'خطا در تبدیل صوت به متن.', true);
+          if (aiState.convoActive && aiState.isOpen) {
+            if (err && (err.message === 'GROQ_KEY_MISSING' || String(err.message || '').includes('401'))) {
+              setConversationMode(false);
+            } else {
+              aiState.convoConsecutiveErrors += 1;
+              if (aiState.convoConsecutiveErrors < 3) {
+                resumeConversationAfterReply(1400);
+              } else {
+                appendBotStatusBubble('به دلیل چند خطای پیاپی، حالت مکالمه متوقف شد.', true);
+                setConversationMode(false);
+              }
+            }
+          }
         }
       };
 
