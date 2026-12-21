@@ -192,6 +192,10 @@
   }
 
   let ttsWarnedNoPersianVoice = false;
+  let ttsCloudFallbackNoticed = false;
+  let currentCloudAudio = null;
+  let currentCloudAudioUrl = null;
+  let speakRequestSeq = 0;
 
   function setTtsEnabled(enabled) {
     try {
@@ -207,6 +211,20 @@
   }
 
   function stopSpeaking() {
+    speakRequestSeq += 1;
+    if (currentCloudAudio) {
+      try {
+        currentCloudAudio.pause();
+        currentCloudAudio.src = '';
+      } catch (e) {}
+      currentCloudAudio = null;
+    }
+    if (currentCloudAudioUrl) {
+      try {
+        URL.revokeObjectURL(currentCloudAudioUrl);
+      } catch (e) {}
+      currentCloudAudioUrl = null;
+    }
     try {
       if ('speechSynthesis' in window) window.speechSynthesis.cancel();
     } catch (e) {}
@@ -250,26 +268,17 @@
     if (ttsWarnedNoPersianVoice) return;
     ttsWarnedNoPersianVoice = true;
     appendBotStatusBubble(
-      'روی این مرورگر/دستگاه صدای فارسی (fa-IR) نصب یا فعال نیست؛ پاسخ‌ها را فعلاً متنی نمایش می‌دهم و مکالمه متوقف نمی‌شود. برای فعال‌سازی صدا: در اندروید از مسیر Settings > Text-to-speech > Google > Persian، در آیفون از Settings > Accessibility > Spoken Content > Voices > Persian و در ویندوز از Time & Language > Speech بسته زبان فارسی را دانلود کنید.',
+      'روی این دستگاه صدای فارسی محلی (fa-IR) پیدا نشد. برای پخش صدای فارسی طبیعی روی هر گوشی و مرورگری بدون نیاز به نصب بسته زبان، کافی است کلید رایگان Google AI Studio (Gemini API) را از آیکون ⚙️ وارد کنید.',
       false
     );
   }
 
-  function speakPersian(text, onDone) {
+  function speakWithBrowserFallback(clean, onDone) {
     const finishLater = () => {
       if (typeof onDone === 'function') setTimeout(onDone, 950);
     };
-    if (!isTtsEnabled()) {
-      finishLater();
-      return;
-    }
     if (!('speechSynthesis' in window)) {
       warnNoPersianVoiceOnce();
-      finishLater();
-      return;
-    }
-    const clean = String(text || '').replace(/[•*#`]/g, ' ').replace(/\s+/g, ' ').trim();
-    if (!clean) {
       finishLater();
       return;
     }
@@ -320,6 +329,87 @@
     } catch (e) {
       finishLater();
     }
+  }
+
+  function speakPersian(text, onDone) {
+    const finishLater = () => {
+      if (typeof onDone === 'function') setTimeout(onDone, 950);
+    };
+    if (!isTtsEnabled()) {
+      finishLater();
+      return;
+    }
+    const clean = String(text || '').replace(/[•*#`]/g, ' ').replace(/\s+/g, ' ').trim();
+    if (!clean) {
+      finishLater();
+      return;
+    }
+
+    const useGeminiCloud =
+      typeof AbanAPI !== 'undefined' &&
+      typeof AbanAPI.getGeminiApiKey === 'function' &&
+      Boolean(AbanAPI.getGeminiApiKey()) &&
+      typeof AbanAPI.isGeminiTtsEnabled === 'function' &&
+      AbanAPI.isGeminiTtsEnabled();
+
+    if (!useGeminiCloud) {
+      speakWithBrowserFallback(clean, onDone);
+      return;
+    }
+
+    stopSpeaking();
+    const mySeq = speakRequestSeq;
+    const stopBtn = $('ai-tts-stop-btn');
+    stopBtn?.classList.remove('hidden');
+
+    AbanAPI.synthesizeSpeechWithGemini(clean)
+      .then(({ bytes, mimeType }) => {
+        if (mySeq !== speakRequestSeq) return;
+        const blob = new Blob([bytes], { type: mimeType || 'audio/wav' });
+        const url = URL.createObjectURL(blob);
+        const audio = new Audio(url);
+        currentCloudAudio = audio;
+        currentCloudAudioUrl = url;
+        let finished = false;
+        const done = () => {
+          if (finished) return;
+          finished = true;
+          if (currentCloudAudio === audio) {
+            currentCloudAudio = null;
+          }
+          if (currentCloudAudioUrl === url) {
+            try { URL.revokeObjectURL(url); } catch (e) {}
+            currentCloudAudioUrl = null;
+          }
+          stopBtn?.classList.add('hidden');
+          if (typeof onDone === 'function') onDone();
+        };
+        audio.onended = done;
+        audio.onerror = () => {
+          done();
+          if (mySeq === speakRequestSeq) {
+            speakWithBrowserFallback(clean, onDone);
+          }
+        };
+        audio.play().catch(() => {
+          done();
+          if (mySeq === speakRequestSeq) {
+            speakWithBrowserFallback(clean, onDone);
+          }
+        });
+      })
+      .catch((err) => {
+        if (mySeq !== speakRequestSeq) return;
+        stopBtn?.classList.add('hidden');
+        if (!ttsCloudFallbackNoticed) {
+          ttsCloudFallbackNoticed = true;
+          appendBotStatusBubble(
+            `${err && err.message ? err.message : 'صدای ابری جمینای در دسترس نبود.'} به‌صورت خودکار به صدای مرورگر برگشتم.`,
+            false
+          );
+        }
+        speakWithBrowserFallback(clean, onDone);
+      });
   }
 
   function resumeConversationAfterReply(delayMs = 350) {
@@ -2197,6 +2287,7 @@
       if (trimmedGroqKey) AbanAPI.saveGroqApiKey(trimmedGroqKey);
       if (trimmedGemKey) AbanAPI.saveGeminiApiKey(trimmedGemKey);
       AbanAPI.saveGeminiModel(gemModelSel?.value || 'gemini-3.8-flash');
+      if (typeof AbanAPI.setGeminiTtsEnabled === 'function') AbanAPI.setGeminiTtsEnabled(Boolean($('ai-gemini-tts-toggle')?.checked));
 
       const chosenModel = String(customInp?.value || sel?.value || '').trim() || 'openai/gpt-oss-120b';
       const savedModel = AbanAPI.saveGroqChatModel(chosenModel);
@@ -2209,6 +2300,29 @@
 
       setGroqStatus(`تنظیمات «${savedName}» با موفقیت ذخیره شد ✅`, 'ok');
       window.AbanApp?.showToast(`تنظیمات ${savedName} ذخیره شد`, 'success');
+    });
+
+    if ($('ai-gemini-tts-toggle') && typeof AbanAPI.isGeminiTtsEnabled === 'function') {
+      $('ai-gemini-tts-toggle').checked = AbanAPI.isGeminiTtsEnabled();
+      $('ai-gemini-tts-toggle').addEventListener('change', (ev) => {
+        AbanAPI.setGeminiTtsEnabled(Boolean(ev.target.checked));
+      });
+    }
+
+    $('ai-test-tts-btn')?.addEventListener('click', () => {
+      const geminiKey = AbanAPI.getGeminiApiKey ? AbanAPI.getGeminiApiKey() : '';
+      const cloudOn = $('ai-gemini-tts-toggle') ? Boolean($('ai-gemini-tts-toggle').checked) : true;
+      if (typeof AbanAPI.setGeminiTtsEnabled === 'function') AbanAPI.setGeminiTtsEnabled(cloudOn);
+      setTtsEnabled(true);
+      ttsWarnedNoPersianVoice = false;
+      ttsCloudFallbackNoticed = false;
+      showGroqStatus(
+        geminiKey && cloudOn
+          ? 'در حال پخش صدای آزمایشی از جمینای...'
+          : 'در حال تست صدای مرورگر (برای صدای طبیعی ابری، کلید Gemini API را وارد کنید)...',
+        'ok'
+      );
+      speakPersian('سلام! صدای فارسی دستیار ابان آماده است.');
     });
 
     $('ai-test-groq-key-btn')?.addEventListener('click', async () => {

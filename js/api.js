@@ -16,6 +16,10 @@ window.AbanAPI = (function () {
   const AI_CUSTOM_NAME_STORAGE_KEY = 'ABAN_AI_CUSTOM_NAME';
   const AI_PROVIDER_STORAGE_KEY = 'ABAN_AI_PROVIDER';
   const GEMINI_STORAGE_KEY = 'ABAN_GEMINI_API_KEY';
+  const GEMINI_TTS_ENABLED_KEY = 'aban_gemini_tts_enabled';
+  const GEMINI_TTS_MODELS = ['gemini-3.8-flash-lite-tts', 'gemini-3.8-flash-tts'];
+  const DEFAULT_GEMINI_TTS_VOICE = 'Kore';
+
   const GEMINI_MODEL_STORAGE_KEY = 'ABAN_GEMINI_MODEL';
   const DEFAULT_ASSISTANT_NAME = 'عمو حسابدار';
   const DEFAULT_GROQ_CHAT_MODEL = 'openai/gpt-oss-120b';
@@ -1125,6 +1129,146 @@ window.AbanAPI = (function () {
     }
   }
 
+  function isGeminiTtsEnabled() {
+    const val = localStorage.getItem(GEMINI_TTS_ENABLED_KEY);
+    if (val === null) return true;
+    return val === '1' || val === 'true';
+  }
+
+  function setGeminiTtsEnabled(enabled) {
+    localStorage.setItem(GEMINI_TTS_ENABLED_KEY, enabled ? '1' : '0');
+    return Boolean(enabled);
+  }
+
+  function parsePcmSampleRate(mimeType) {
+    const m = String(mimeType || '').match(/rate=(\d+)/i);
+    const parsed = m ? Number(m[1]) : 24000;
+    return Number.isFinite(parsed) && parsed >= 8000 && parsed <= 96000 ? parsed : 24000;
+  }
+
+  function base64ToUint8Array(base64Str) {
+    const cleaned = String(base64Str || '').replace(/\s+/g, '');
+    if (typeof atob === 'function') {
+      const bin = atob(cleaned);
+      const out = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i += 1) {
+        out[i] = bin.charCodeAt(i);
+      }
+      return out;
+    }
+    return new Uint8Array(Buffer.from(cleaned, 'base64'));
+  }
+
+  function wrapPcmInWavHeader(pcmBytes, sampleRate = 24000, numChannels = 1, bitsPerSample = 16) {
+    const dataLength = pcmBytes.byteLength || pcmBytes.length;
+    const blockAlign = (numChannels * bitsPerSample) / 8;
+    const byteRate = sampleRate * blockAlign;
+    const buffer = new ArrayBuffer(44 + dataLength);
+    const view = new DataView(buffer);
+    const writeStr = (offset, s) => {
+      for (let i = 0; i < s.length; i += 1) {
+        view.setUint8(offset + i, s.charCodeAt(i));
+      }
+    };
+    writeStr(0, 'RIFF');
+    view.setUint32(4, 36 + dataLength, true);
+    writeStr(8, 'WAVE');
+    writeStr(12, 'fmt ');
+    view.setUint32(16, 16, true); // PCM chunk size
+    view.setUint16(20, 1, true);  // AudioFormat = 1 (PCM)
+    view.setUint16(22, numChannels, true);
+    view.setUint32(24, sampleRate, true);
+    view.setUint32(28, byteRate, true);
+    view.setUint16(32, blockAlign, true);
+    view.setUint16(34, bitsPerSample, true);
+    writeStr(36, 'data');
+    view.setUint32(40, dataLength, true);
+    const out = new Uint8Array(buffer);
+    out.set(pcmBytes, 44);
+    return out;
+  }
+
+  async function synthesizeSpeechWithGemini(text, { voiceName = DEFAULT_GEMINI_TTS_VOICE } = {}) {
+    const key = getGeminiApiKey();
+    if (!key) {
+      throw new Error('GEMINI_KEY_MISSING');
+    }
+    const cleanText = String(text || '').trim().slice(0, 600);
+    if (!cleanText) {
+      throw new Error('متن صوتی خالی است.');
+    }
+
+    const payload = {
+      contents: [{ role: 'user', parts: [{ text: cleanText }] }],
+      generationConfig: {
+        responseModalities: ['AUDIO'],
+        speechConfig: {
+          voiceConfig: {
+            prebuiltVoiceConfig: { voiceName: voiceName || DEFAULT_GEMINI_TTS_VOICE }
+          }
+        }
+      }
+    };
+
+    let lastErr = null;
+    for (let i = 0; i < GEMINI_TTS_MODELS.length; i += 1) {
+      const modelId = GEMINI_TTS_MODELS[i];
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${modelId}:generateContent?key=${encodeURIComponent(key)}`;
+      let res;
+      try {
+        res = await fetchWithTimeout(
+          url,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+          },
+          25000
+        );
+      } catch (netErr) {
+        lastErr = new Error('خطا در اتصال به سرویس صدای ابری جمینای.');
+        continue;
+      }
+
+      if (!res.ok) {
+        let detail = '';
+        try {
+          const errText = await res.text();
+          const errJson = safeParseJson(errText, '');
+          detail = errJson?.error?.message || '';
+        } catch (e) {}
+        if (res.status === 401 || res.status === 403) {
+          throw new Error('کلید Gemini API نامعتبر یا فاقد دسترسی است.');
+        }
+        lastErr = new Error(detail ? `خطای Gemini TTS (${res.status}): ${detail}` : `خطای Gemini TTS (کد ${res.status})`);
+        continue;
+      }
+
+      const rawText = await res.text();
+      const json = safeParseJson(rawText, 'پاسخ سرویس صدای ابری جمینای قابل خواندن نبود.');
+      const parts = json?.candidates?.[0]?.content?.parts || [];
+      const audioPart = parts.find((p) => p && p.inlineData && p.inlineData.data);
+      if (!audioPart) {
+        lastErr = new Error('مدل صدای ابری خروجی صوتی برنگرداند.');
+        continue;
+      }
+
+      const inlineMime = String(audioPart.inlineData.mimeType || 'audio/L16;rate=24000');
+      const rawBytes = base64ToUint8Array(audioPart.inlineData.data);
+      const isAlreadyWav = /wav/i.test(inlineMime) || (
+        rawBytes.length >= 12 &&
+        rawBytes[0] === 0x52 && rawBytes[1] === 0x49 && rawBytes[2] === 0x46 && rawBytes[3] === 0x46
+      );
+      const wavBytes = isAlreadyWav
+        ? rawBytes
+        : wrapPcmInWavHeader(rawBytes, parsePcmSampleRate(inlineMime), 1, 16);
+
+      return { bytes: wavBytes, mimeType: 'audio/wav', model: modelId };
+    }
+
+    throw lastErr || new Error('خطا در تولید صدای ابری جمینای.');
+  }
+
   return {
     DEFAULT_API_URL,
     DEFAULT_API_KEY,
@@ -1164,6 +1308,13 @@ window.AbanAPI = (function () {
     saveGeminiModel,
     parseAccountingIntentWithGroq,
     parseAccountingIntentWithGemini,
-    parseAccountingIntent
+    parseAccountingIntent,
+    GEMINI_TTS_MODELS,
+    DEFAULT_GEMINI_TTS_VOICE,
+    isGeminiTtsEnabled,
+    setGeminiTtsEnabled,
+    parsePcmSampleRate,
+    wrapPcmInWavHeader,
+    synthesizeSpeechWithGemini
   };
 })();
