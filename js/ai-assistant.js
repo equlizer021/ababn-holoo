@@ -28,6 +28,12 @@
     recordStartTime: 0,
     recordTimerId: null,
     recordingCancelled: false,
+    convoActive: false,
+    vadAudioCtx: null,
+    vadRafId: null,
+    vadMaxTimerId: null,
+    vadSpeechDetected: false,
+    vadLastSoundAt: 0,
     pendingActions: new Map()
   };
 
@@ -184,13 +190,17 @@
     return localStorage.getItem(TTS_STORAGE_KEY) === '1';
   }
 
+  let ttsWarnedNoPersianVoice = false;
+
   function setTtsEnabled(enabled) {
-    localStorage.setItem(TTS_STORAGE_KEY, enabled ? '1' : '0');
+    try {
+      localStorage.setItem(TTS_STORAGE_KEY, enabled ? '1' : '0');
+    } catch (e) {}
     const btn = $('ai-tts-toggle-btn');
     if (btn) {
       btn.classList.toggle('ai-tts-active', enabled);
       btn.setAttribute('aria-pressed', enabled ? 'true' : 'false');
-      btn.textContent = enabled ? '🔊 پاسخ صوتی' : '🔇 پاسخ صوتی';
+      btn.textContent = enabled ? '🔊 پاسخ صوتی (روشن)' : '🔇 پاسخ صوتی';
     }
     if (!enabled) stopSpeaking();
   }
@@ -202,24 +212,207 @@
     $('ai-tts-stop-btn')?.classList.add('hidden');
   }
 
-  function speakPersian(text) {
-    if (!isTtsEnabled() || !('speechSynthesis' in window)) return;
+  function findPersianVoice() {
+    try {
+      if (!('speechSynthesis' in window) || !window.speechSynthesis.getVoices) return null;
+      const voices = window.speechSynthesis.getVoices() || [];
+      return (
+        voices.find((v) => /^fa(-|$)/i.test(v.lang)) ||
+        voices.find((v) => /persian|farsi/i.test(v.name)) ||
+        null
+      );
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function doSpeakText(clean, faVoice, onDone) {
+    let finished = false;
+    const finish = () => {
+      if (finished) return;
+      finished = true;
+      $('ai-tts-stop-btn')?.classList.add('hidden');
+      if (typeof onDone === 'function') onDone();
+    };
+    const utter = new SpeechSynthesisUtterance(clean.slice(0, 260));
+    utter.lang = faVoice ? faVoice.lang : 'fa-IR';
+    utter.rate = 0.98;
+    if (faVoice) utter.voice = faVoice;
+    const stopBtn = $('ai-tts-stop-btn');
+    utter.onstart = () => stopBtn?.classList.remove('hidden');
+    utter.onend = finish;
+    utter.onerror = finish;
+    window.speechSynthesis.speak(utter);
+  }
+
+  function speakPersian(text, onDone) {
+    const finishLater = () => {
+      if (typeof onDone === 'function') setTimeout(onDone, 950);
+    };
+    if (!isTtsEnabled()) {
+      finishLater();
+      return;
+    }
+    if (!('speechSynthesis' in window)) {
+      if (!ttsWarnedNoPersianVoice) {
+        ttsWarnedNoPersianVoice = true;
+        appendBotStatusBubble('مرورگر شما از پخش صوت (speechSynthesis) پشتیبانی نمی‌کند؛ پاسخ‌ها متنی نمایش داده می‌شوند.', false);
+      }
+      finishLater();
+      return;
+    }
     const clean = String(text || '').replace(/[•*#`]/g, ' ').replace(/\s+/g, ' ').trim();
-    if (!clean) return;
+    if (!clean) {
+      finishLater();
+      return;
+    }
+
     try {
       window.speechSynthesis.cancel();
-      const utter = new SpeechSynthesisUtterance(clean.slice(0, 260));
-      utter.lang = 'fa-IR';
-      utter.rate = 0.98;
       const voices = window.speechSynthesis.getVoices ? window.speechSynthesis.getVoices() : [];
-      const faVoice = voices.find((v) => /^fa(-|$)/i.test(v.lang)) || voices.find((v) => /persian|farsi/i.test(v.name));
-      if (faVoice) utter.voice = faVoice;
-      const stopBtn = $('ai-tts-stop-btn');
-      utter.onstart = () => stopBtn?.classList.remove('hidden');
-      utter.onend = () => stopBtn?.classList.add('hidden');
-      utter.onerror = () => stopBtn?.classList.add('hidden');
-      window.speechSynthesis.speak(utter);
-    } catch (e) {}
+      const faVoice = findPersianVoice();
+
+      if (voices.length === 0) {
+        let handled = false;
+        const attempt = () => {
+          if (handled) return;
+          handled = true;
+          window.speechSynthesis.removeEventListener?.('voiceschanged', attempt);
+          const loadedFa = findPersianVoice();
+          if (loadedFa) {
+            doSpeakText(clean, loadedFa, onDone);
+          } else {
+            if (!ttsWarnedNoPersianVoice) {
+              ttsWarnedNoPersianVoice = true;
+              appendBotStatusBubble('روی این مرورگر/دستگاه صدای فارسی نصب نیست، برای همین پاسخ‌ها را فقط متنی نمایش می‌دهم.', false);
+            }
+            finishLater();
+          }
+        };
+        window.speechSynthesis.addEventListener?.('voiceschanged', attempt);
+        setTimeout(attempt, 700);
+        return;
+      }
+
+      if (!faVoice) {
+        if (!ttsWarnedNoPersianVoice) {
+          ttsWarnedNoPersianVoice = true;
+          appendBotStatusBubble('روی این مرورگر/دستگاه صدای فارسی نصب نیست، برای همین پاسخ‌ها را فقط متنی نمایش می‌دهم.', false);
+        }
+        finishLater();
+        return;
+      }
+
+      doSpeakText(clean, faVoice, onDone);
+    } catch (e) {
+      finishLater();
+    }
+  }
+
+  function resumeConversationAfterReply() {
+    if (!aiState.convoActive || !aiState.isOpen || aiState.isBusy || aiState.isRecording) return;
+    setTimeout(() => {
+      if (aiState.convoActive && aiState.isOpen && !aiState.isBusy && !aiState.isRecording) {
+        startVoiceRecording();
+      }
+    }, 350);
+  }
+
+  function cleanupVadResources() {
+    if (aiState.vadRafId) {
+      cancelAnimationFrame(aiState.vadRafId);
+      aiState.vadRafId = null;
+    }
+    if (aiState.vadMaxTimerId) {
+      clearTimeout(aiState.vadMaxTimerId);
+      aiState.vadMaxTimerId = null;
+    }
+    if (aiState.vadAudioCtx) {
+      try {
+        aiState.vadAudioCtx.close();
+      } catch (e) {}
+      aiState.vadAudioCtx = null;
+    }
+    aiState.vadSpeechDetected = false;
+    aiState.vadLastSoundAt = 0;
+  }
+
+  function attachConversationVad(stream) {
+    cleanupVadResources();
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    try {
+      const ctx = new AudioCtx();
+      const source = ctx.createMediaStreamSource(stream);
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 1024;
+      source.connect(analyser);
+
+      const data = new Uint8Array(analyser.fftSize);
+      aiState.vadAudioCtx = ctx;
+      aiState.vadSpeechDetected = false;
+      aiState.vadLastSoundAt = Date.now();
+
+      // Safety cap: stop after 20s in noisy environments
+      aiState.vadMaxTimerId = setTimeout(() => {
+        if (aiState.isRecording && aiState.convoActive) {
+          stopVoiceRecording(false);
+        }
+      }, 20000);
+
+      const tick = () => {
+        if (!aiState.isRecording || !aiState.convoActive) {
+          cleanupVadResources();
+          return;
+        }
+        analyser.getByteTimeDomainData(data);
+        let sumSq = 0;
+        for (let i = 0; i < data.length; i += 1) {
+          const v = (data[i] - 128) / 128;
+          sumSq += v * v;
+        }
+        const rms = Math.sqrt(sumSq / data.length);
+        const now = Date.now();
+
+        if (rms > 0.028) {
+          aiState.vadSpeechDetected = true;
+          aiState.vadLastSoundAt = now;
+        } else if (aiState.vadSpeechDetected && now - aiState.vadLastSoundAt > 1600) {
+          // ~1.6s of silence after speech => auto stop & send
+          stopVoiceRecording(false);
+          return;
+        }
+        aiState.vadRafId = requestAnimationFrame(tick);
+      };
+      aiState.vadRafId = requestAnimationFrame(tick);
+    } catch (e) {
+      cleanupVadResources();
+    }
+  }
+
+  function setConversationMode(active) {
+    aiState.convoActive = Boolean(active);
+    const btn = $('ai-convo-toggle-btn');
+    if (btn) {
+      btn.classList.toggle('ai-convo-active', aiState.convoActive);
+      btn.setAttribute('aria-pressed', aiState.convoActive ? 'true' : 'false');
+      btn.textContent = aiState.convoActive ? '⏹ پایان مکالمه' : '🎧 مکالمه';
+    }
+    if (aiState.convoActive) {
+      if (!ensureGroqKeyPresent()) {
+        setConversationMode(false);
+        return;
+      }
+      setTtsEnabled(true);
+      appendBotStatusBubble('🎧 حالت مکالمه فعال شد؛ صحبت کنید و پس از مکث کوتاه به‌صورت خودکار ارسال و پاسخ داده می‌شود.', false);
+      startVoiceRecording();
+    } else {
+      cleanupVadResources();
+      stopSpeaking();
+      if (aiState.isRecording) {
+        stopVoiceRecording(true);
+      }
+    }
   }
 
   function addDaysToTodayJalali(days = 0) {
@@ -401,7 +594,8 @@
     speakPersian(
       issues.length === 0
         ? 'مغایرت‌گیری انجام شد و هیچ مشکلی در حساب‌ها پیدا نشد.'
-        : `مغایرت‌گیری انجام شد و ${issues.length} مورد نیازمند بررسی پیدا شد.`
+        : `مغایرت‌گیری انجام شد و ${issues.length} مورد نیازمند بررسی پیدا شد.`,
+      aiState.convoActive ? resumeConversationAfterReply : null
     );
   }
 
@@ -446,7 +640,8 @@
     body.appendChild(div);
     scrollChatToBottom();
     speakPersian(
-      `گزارش امروز آماده است. کل مطالبات باز ${AbanData.formatNumber(totalReceivables)} تومان است. ${dueReminders.length} یادآوری سررسید و ${auditIssues.length} مورد مغایرت‌گیری دارید.`
+      `گزارش امروز آماده است. کل مطالبات باز ${AbanData.formatNumber(totalReceivables)} تومان است. ${dueReminders.length} یادآوری سررسید و ${auditIssues.length} مورد مغایرت‌گیری دارید.`,
+      aiState.convoActive ? resumeConversationAfterReply : null
     );
   }
 
@@ -485,7 +680,7 @@
     `;
     body.appendChild(div);
     scrollChatToBottom();
-    speakPersian(`مانده حساب ${customer['نام مشتری']} برابر با ${AbanData.formatNumber(debt)} تومان است.`);
+    speakPersian(`مانده حساب ${customer['نام مشتری']} برابر با ${AbanData.formatNumber(debt)} تومان است.`, aiState.convoActive ? resumeConversationAfterReply : null);
   }
 
   function renderRemindersCard() {
@@ -1565,8 +1760,22 @@
       const plan = buildDeterministicPlan(parsed, appState);
       if (plan.error) {
         appendBotStatusBubble(plan.error, true);
+        if (aiState.convoActive) speakPersian(plan.error, resumeConversationAfterReply);
       } else {
         renderPlanCard(plan, appState, text);
+        if (aiState.convoActive) {
+          const spokenSummary =
+            plan.intent === 'invoice'
+              ? `پیش‌نمایش فاکتور ${AbanData.formatNumber(plan.totalAmount)} تومانی آماده شد. لطفاً روی صفحه تأیید کنید.`
+              : plan.intent === 'payment'
+                ? `پیش‌نمایش واریزی ${AbanData.formatNumber(plan.amount)} تومانی آماده شد. لطفاً تأیید کنید.`
+                : plan.intent === 'query'
+                  ? (plan.title || 'پاسخ استعلام آماده است.')
+                  : 'مورد بررسی و روی صفحه نمایش داده شد.';
+          if (!['audit_ledger', 'daily_briefing', 'customer_ledger', 'add_reminder'].includes(plan.intent)) {
+            speakPersian(spokenSummary, resumeConversationAfterReply);
+          }
+        }
       }
     } catch (err) {
       loader.remove();
@@ -1611,6 +1820,7 @@
   }
 
   function cleanupRecordingResources() {
+    cleanupVadResources();
     aiState.isRecording = false;
     if (aiState.recordTimerId) {
       clearInterval(aiState.recordTimerId);
@@ -1694,6 +1904,9 @@
       };
 
       recorder.start(1000);
+      if (aiState.convoActive) {
+        attachConversationVad(stream);
+      }
       $('ai-chat-form')?.classList.add('hidden');
       $('ai-recording-bar')?.classList.remove('hidden');
       $('ai-mic-btn')?.classList.add('recording');
@@ -1774,7 +1987,11 @@
         setTimeout(() => $('ai-text-input')?.focus(), 180);
       }
     } else {
-      stopSpeaking();
+      if (aiState.convoActive) {
+        setConversationMode(false);
+      } else {
+        stopSpeaking();
+      }
       panel.style.height = '';
       panel.style.maxHeight = '';
       panel.style.bottom = '';
@@ -1847,6 +2064,7 @@
       });
     }
 
+    $('ai-convo-toggle-btn')?.addEventListener('click', () => setConversationMode(!aiState.convoActive));
     $('ai-tts-toggle-btn')?.addEventListener('click', () => setTtsEnabled(!isTtsEnabled()));
     $('ai-tts-stop-btn')?.addEventListener('click', stopSpeaking);
     $('ai-open-reminders-btn')?.addEventListener('click', renderRemindersCard);

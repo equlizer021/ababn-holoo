@@ -29,7 +29,9 @@ window.AbanAPI = (function () {
   const GROQ_WHISPER_URL = 'https://api.groq.com/openai/v1/audio/transcriptions';
   const GROQ_CHAT_URL = 'https://api.groq.com/openai/v1/chat/completions';
   const GROQ_WHISPER_PROMPT =
-    'کلکتور، کلکتور یک اینچ، کلکتور یک و یک چهارم اینچ، پنج بی، هفت بی، ده حفره، ۵ حفره، ۷ حفره، ۱۰ حفره، حفره، عدد، درپوش، فاکتور فروش، پیش‌فاکتور، واریزی، تسویه، هلو، آبان کلکتور';
+    'کلکتور، یک اینچ، یک و یک چهارم اینچ، پنج بی، هفت بی، ده حفره، عدد، درپوش، فاکتور فروش، پیش‌فاکتور، واریزی، هلو';
+  const MAX_WHISPER_PROMPT_CHARS = 700;
+  const MAX_WHISPER_PROMPT_UTF8_BYTES = 750;
 
   function getGroqApiKey() {
     return localStorage.getItem(GROQ_STORAGE_KEY)?.trim() || '';
@@ -134,28 +136,50 @@ window.AbanAPI = (function () {
     return trimmed;
   }
 
+  function utf8ByteLength(str) {
+    try {
+      if (typeof TextEncoder !== 'undefined') return new TextEncoder().encode(str).length;
+    } catch (e) {}
+    return unescape(encodeURIComponent(String(str || ''))).length;
+  }
+
+  function fitsWhisperLimit(str) {
+    return str.length <= MAX_WHISPER_PROMPT_CHARS && utf8ByteLength(str) <= MAX_WHISPER_PROMPT_UTF8_BYTES;
+  }
+
+  function trimWhisperPromptSafely(str) {
+    let out = String(str || '').trim();
+    if (fitsWhisperLimit(out)) return out;
+    // Trim cleanly at comma boundaries first so no Persian word is cut in half
+    while (!fitsWhisperLimit(out) && out.includes('،')) {
+      out = out.slice(0, out.lastIndexOf('،')).trim();
+    }
+    while (!fitsWhisperLimit(out) && out.length > 0) {
+      out = out.slice(0, -1).trim();
+    }
+    return out;
+  }
+
   function buildDynamicWhisperPrompt({ customers = [], items = [] } = {}) {
-    const parts = [GROQ_WHISPER_PROMPT];
-    const custNames = customers
-      .map((c) => String(c['نام مشتری'] || '').trim())
-      .filter(Boolean)
-      .slice(0, 12);
-    if (custNames.length > 0) {
-      parts.push(`مشتریان: ${custNames.join('، ')}`);
+    let prompt = trimWhisperPromptSafely(GROQ_WHISPER_PROMPT);
+
+    const extras = [];
+    for (const c of customers.slice(0, 20)) {
+      const name = String(c['نام مشتری'] || '').trim();
+      if (name) extras.push(name);
     }
-    const itemTokens = items
-      .map((it) => {
-        const name = String(it['نام کالا / خدمات'] || '').trim();
-        const code = String(it['کد کالا'] || '').trim();
-        return code && name ? `${name} (${code})` : name || code;
-      })
-      .filter(Boolean)
-      .slice(0, 12);
-    if (itemTokens.length > 0) {
-      parts.push(`کالاها: ${itemTokens.join('، ')}`);
+    for (const it of items.slice(0, 20)) {
+      const name = String(it['نام کالا / خدمات'] || '').trim();
+      if (name) extras.push(name);
     }
-    const combined = parts.join(' | ');
-    return combined.length > 720 ? combined.slice(0, 720) : combined;
+
+    for (const token of extras) {
+      const candidate = `${prompt}، ${token}`;
+      if (!fitsWhisperLimit(candidate)) break;
+      prompt = candidate;
+    }
+
+    return trimWhisperPromptSafely(prompt);
   }
 
   const STORAGE_KEYS = {
@@ -828,7 +852,8 @@ window.AbanAPI = (function () {
       formData.append('model', modelId);
       formData.append('language', 'fa');
       formData.append('temperature', '0');
-      formData.append('prompt', promptText);
+      const safePrompt = trimWhisperPromptSafely(promptText);
+      formData.append('prompt', safePrompt);
 
       let res;
       try {
@@ -1108,6 +1133,7 @@ window.AbanAPI = (function () {
     getGroqAudioModel,
     saveGroqAudioModel,
     testGroqConnection,
+    buildDynamicWhisperPrompt,
     transcribeAudioWithGroq,
     GROQ_CURATED_CHAT_MODELS,
     GEMINI_MODELS,

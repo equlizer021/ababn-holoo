@@ -2764,6 +2764,18 @@ body {
   color: #6EE7B7 !important;
 }
 
+.ai-convo-active {
+  background: linear-gradient(135deg, rgba(244, 63, 94, 0.35), rgba(244, 63, 94, 0.18)) !important;
+  border-color: rgba(244, 63, 94, 0.65) !important;
+  color: #FECDD3 !important;
+  animation: aiConvoPulse 1.8s infinite ease-in-out;
+}
+
+@keyframes aiConvoPulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(244, 63, 94, 0.38); }
+  50% { box-shadow: 0 0 0 6px rgba(244, 63, 94, 0); }
+}
+
 .ai-settings-divider {
   font-size: 0.75rem;
   font-weight: 800;
