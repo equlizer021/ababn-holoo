@@ -22,10 +22,11 @@ window.AbanAPI = (function () {
 
   const GEMINI_MODEL_STORAGE_KEY = 'ABAN_GEMINI_MODEL';
   const DEFAULT_ASSISTANT_NAME = 'عمو حسابدار';
-  const DEFAULT_GROQ_CHAT_MODEL = 'openai/gpt-oss-120b';
-  const GROQ_CURATED_CHAT_MODELS = ['openai/gpt-oss-120b', 'openai/gpt-oss-20b', 'qwen/qwen3.8-27b'];
-  const DEFAULT_GEMINI_MODEL = 'gemini-3.8-flash';
-  const GEMINI_MODELS = ['gemini-3.8-flash', 'gemini-3.5-flash-lite'];
+  const DEFAULT_GROQ_CHAT_MODEL = 'qwen/qwen3.8-27b';
+  const FALLBACK_GROQ_CHAT_MODEL = 'openai/gpt-oss-120b';
+  const GROQ_CURATED_CHAT_MODELS = ['qwen/qwen3.8-27b', 'openai/gpt-oss-120b', 'openai/gpt-oss-20b'];
+  const DEFAULT_GEMINI_MODEL = 'gemini-4-hydrogen';
+  const GEMINI_MODELS = ['gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-3.5-flash-lite'];
   const DEFAULT_GROQ_AUDIO_MODEL = 'whisper-large-v3';
   const FALLBACK_GROQ_AUDIO_MODEL = 'whisper-large-v3-turbo';
 
@@ -999,56 +1000,67 @@ window.AbanAPI = (function () {
       throw new Error('متن دستور خالی است.');
     }
 
+    const preferredModel = getGroqChatModel();
+    const modelsToTry = [...new Set([preferredModel, DEFAULT_GROQ_CHAT_MODEL, FALLBACK_GROQ_CHAT_MODEL])];
     const systemPrompt = buildAccountingSystemPrompt({ customers, items });
 
-    let res;
-    try {
-      res = await fetchWithTimeout(
-        GROQ_CHAT_URL,
-        {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${key}`
-          },
-          body: JSON.stringify({
-            model: getGroqChatModel(),
-            temperature: 0,
-            response_format: { type: 'json_object' },
-            messages: [
-              { role: 'system', content: systemPrompt },
-              { role: 'user', content: cleanInput }
-            ]
-          })
-        },
-        25000
-      );
-    } catch (netErr) {
-      const err = new Error('عدم ارتباط با هوش مصنوعی تحلیل دستور (Groq API). اتصال اینترنت خود را بررسی کنید.');
-      err.isNetworkError = true;
-      throw err;
-    }
-
-    if (!res.ok) {
-      let detail = '';
+    let lastErr = null;
+    for (let i = 0; i < modelsToTry.length; i += 1) {
+      const modelId = modelsToTry[i];
+      let res;
       try {
-        const errJson = await res.json();
-        detail = errJson?.error?.message || '';
-      } catch (e) {}
-      if (res.status === 401) {
-        throw new Error('کلید Groq API نامعتبر یا منقضی است (کد 401). لطفاً از آیکون ⚙️ کلید معتبر وارد کنید.');
+        res = await fetchWithTimeout(
+          GROQ_CHAT_URL,
+          {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${key}`
+            },
+            body: JSON.stringify({
+              model: modelId,
+              temperature: 0,
+              response_format: { type: 'json_object' },
+              messages: [
+                { role: 'system', content: systemPrompt },
+                { role: 'user', content: cleanInput }
+              ]
+            })
+          },
+          25000
+        );
+      } catch (netErr) {
+        const err = new Error('خطا در اتصال به Groq API. اینترنت یا دسترسی شبکه را بررسی کنید.');
+        err.isNetworkError = true;
+        throw err;
       }
-      const err = new Error(`خطای سرویس هوش مصنوعی Groq (کد ${res.status})${detail ? ': ' + detail : ''}`);
-      err.status = res.status;
-      throw err;
-    }
 
-    const data = await res.json();
-    const rawContent = data?.choices?.[0]?.message?.content;
-    if (!rawContent) {
-      throw new Error('پاسخی از مدل هوش مصنوعی Groq دریافت نشد.');
+      if (!res.ok) {
+        let detail = '';
+        try {
+          const errJson = await res.json();
+          detail = errJson?.error?.message || '';
+        } catch (e) {}
+        if (res.status === 401) {
+          const err = new Error('کلید Groq API نامعتبر یا منقضی است (کد 401).');
+          err.status = 401;
+          throw err;
+        }
+        const err = new Error(detail ? `خطای Groq (${res.status}): ${detail}` : `خطای Groq (کد ${res.status})`);
+        err.status = res.status;
+        lastErr = err;
+        if (res.status === 404 && i < modelsToTry.length - 1) {
+          continue; // try fallback Groq model
+        }
+        throw err;
+      }
+
+      const data = await res.json();
+      const content = data?.choices?.[0]?.message?.content || '';
+      const parsed = extractJsonObject(content);
+      return { ...parsed, _model: modelId };
     }
-    return extractJsonObject(rawContent);
+    throw lastErr || new Error('خطا در پردازش دستور با Groq.');
   }
 
   async function parseAccountingIntentWithGemini(userText, { customers = [], items = [] } = {}) {
@@ -1061,68 +1073,107 @@ window.AbanAPI = (function () {
       throw new Error('متن دستور خالی است.');
     }
 
-    const modelId = getGeminiModel();
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelId)}:generateContent?key=${encodeURIComponent(key)}`;
+    const preferredModel = getGeminiModel();
+    const modelsToTry = [...new Set([preferredModel, ...GEMINI_MODELS])];
     const systemPrompt = buildAccountingSystemPrompt({ customers, items });
 
-    let res;
-    try {
-      res = await fetchWithTimeout(
-        url,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            systemInstruction: { parts: [{ text: systemPrompt }] },
-            contents: [{ role: 'user', parts: [{ text: cleanInput }] }],
-            generationConfig: {
-              temperature: 0,
-              responseMimeType: 'application/json'
-            }
-          })
-        },
-        25000
-      );
-    } catch (netErr) {
-      throw new Error('عدم ارتباط با سرویس پشتیبان Google Gemini API.');
-    }
-
-    if (!res.ok) {
-      let detail = '';
+    let lastErr = null;
+    for (let i = 0; i < modelsToTry.length; i += 1) {
+      const modelId = modelsToTry[i];
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelId)}:generateContent?key=${encodeURIComponent(key)}`;
+      let res;
       try {
-        const errJson = await res.json();
-        detail = errJson?.error?.message || '';
-      } catch (e) {}
-      throw new Error(`خطای Gemini API (کد ${res.status})${detail ? ': ' + detail : ''}`);
-    }
+        res = await fetchWithTimeout(
+          url,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              systemInstruction: { parts: [{ text: systemPrompt }] },
+              contents: [{ role: 'user', parts: [{ text: cleanInput }] }],
+              generationConfig: {
+                temperature: 0,
+                responseMimeType: 'application/json'
+              }
+            })
+          },
+          25000
+        );
+      } catch (netErr) {
+        const err = new Error('خطا در اتصال به Gemini API. اینترنت یا دسترسی شبکه را بررسی کنید.');
+        err.isNetworkError = true;
+        throw err;
+      }
 
-    const data = await res.json();
-    const rawContent = data?.candidates?.[0]?.content?.parts?.[0]?.text;
-    if (!rawContent) {
-      throw new Error('پاسخی از Google Gemini دریافت نشد.');
+      if (!res.ok) {
+        let detail = '';
+        try {
+          const errText = await res.text();
+          const errJson = safeParseJson(errText, '');
+          detail = errJson?.error?.message || '';
+        } catch (e) {}
+        if (res.status === 401 || res.status === 403) {
+          const err = new Error('کلید Gemini API نامعتبر یا فاقد دسترسی است.');
+          err.status = res.status;
+          throw err;
+        }
+        const err = new Error(detail ? `خطای Gemini (${res.status}): ${detail}` : `خطای Gemini (کد ${res.status})`);
+        err.status = res.status;
+        lastErr = err;
+        if (res.status === 404 && i < modelsToTry.length - 1) {
+          continue; // try next Gemini fallback model
+        }
+        throw err;
+      }
+
+      const rawText = await res.text();
+      const json = safeParseJson(rawText, 'پاسخ نامعتبر از Gemini API دریافت شد.');
+      const content = json?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+      const parsed = extractJsonObject(content);
+      return { ...parsed, _model: modelId };
     }
-    return extractJsonObject(rawContent);
+    throw lastErr || new Error('خطا در پردازش دستور با Gemini.');
+  }
+
+  function shouldCrossFallback(err) {
+    return Boolean(
+      err?.isNetworkError ||
+      [404, 429, 500, 502, 503, 504].includes(err?.status) ||
+      err?.message === 'GROQ_KEY_MISSING' ||
+      err?.message === 'GEMINI_KEY_MISSING'
+    );
   }
 
   async function parseAccountingIntent(userText, context = {}) {
     const preferred = getAiProvider();
     if (preferred === 'gemini') {
-      if (getGeminiApiKey()) {
+      if (!getGeminiApiKey() && getGroqApiKey()) {
+        return { ...(await parseAccountingIntentWithGroq(userText, context)), _provider: 'groq-fallback' };
+      }
+      if (!getGeminiApiKey()) {
+        throw new Error('NO_AI_KEY');
+      }
+      try {
         return { ...(await parseAccountingIntentWithGemini(userText, context)), _provider: 'gemini' };
+      } catch (err) {
+        if (getGroqApiKey() && shouldCrossFallback(err)) {
+          return { ...(await parseAccountingIntentWithGroq(userText, context)), _provider: 'groq-fallback' };
+        }
+        throw err;
       }
-      if (getGroqApiKey()) {
-        return { ...(await parseAccountingIntentWithGroq(userText, context)), _provider: 'groq' };
-      }
-      throw new Error('NO_AI_KEY');
     }
 
+    // Default: Groq (qwen/qwen3.8-27b) primary -> Gemini (gemini-4-hydrogen) automatic fallback
     if (!getGroqApiKey() && getGeminiApiKey()) {
-      return { ...(await parseAccountingIntentWithGemini(userText, context)), _provider: 'gemini' };
+      return { ...(await parseAccountingIntentWithGemini(userText, context)), _provider: 'gemini-fallback' };
+    }
+    if (!getGroqApiKey()) {
+      throw new Error('NO_AI_KEY');
     }
     try {
       return { ...(await parseAccountingIntentWithGroq(userText, context)), _provider: 'groq' };
     } catch (err) {
-      if (getGeminiApiKey() && (err?.isNetworkError || [429, 500, 502, 503, 504].includes(err?.status) || err?.message === 'GROQ_KEY_MISSING')) {
+      if (getGeminiApiKey() && shouldCrossFallback(err)) {
         return { ...(await parseAccountingIntentWithGemini(userText, context)), _provider: 'gemini-fallback' };
       }
       throw err;
