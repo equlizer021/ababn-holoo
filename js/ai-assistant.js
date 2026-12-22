@@ -655,7 +655,7 @@
       finishLater();
       return;
     }
-    const clean = String(text || '').replace(/[•*#`]/g, ' ').replace(/\s+/g, ' ').trim();
+    const clean = (typeof AbanBrain !== 'undefined' && AbanBrain.sanitizeForTts) ? AbanBrain.sanitizeForTts(text) : String(text || '').replace(/[•*#`]/g, ' ').replace(/\s+/g, ' ').trim();
     if (!clean) {
       finishLater();
       return;
@@ -2175,6 +2175,19 @@
   // =========================================================================
   // MAIN TEXT & VOICE COMMAND PIPELINE
   // =========================================================================
+  function appendBrainReport(report) {
+    if (!report || typeof AbanBrain === 'undefined' || !AbanBrain.buildBrainReportHtml) return;
+    const box = $('ai-chat-messages');
+    if (!box) return;
+    const wrap = document.createElement('div');
+    wrap.className = 'ai-msg bot';
+    wrap.style.marginTop = '-4px';
+    wrap.innerHTML = AbanBrain.buildBrainReportHtml(report);
+    box.appendChild(wrap);
+    if (typeof scrollChatToBottom === 'function') scrollChatToBottom();
+    else box.scrollTop = box.scrollHeight;
+  }
+
   async function handleUserCommand(rawText, { fromVoice = false } = {}) {
     const text = String(rawText || '').trim();
     if (aiState.isBusy) return;
@@ -2186,11 +2199,49 @@
     }
 
     const appStateEarly = window.AbanApp ? window.AbanApp.getState() : { customers: [], items: [], transactions: [] };
-    const instantCmd = matchInstantCommand(text, appStateEarly);
-    if (instantCmd) {
-      appendUserBubble(text, fromVoice);
-      executeInstantCommand(instantCmd, appStateEarly);
-      return;
+
+    // Stage 1 & 2: MANDATORY Central Brain Gate (normalize -> noise/hallucination filter -> dedup -> route)
+    let brainInput = { ok: true, dropped: false, raw: text, normalized: text, autoFixes: [], checks: [] };
+    let brainRoute = { route: 'llm_query', instantCmd: null };
+    if (typeof AbanBrain !== 'undefined') {
+      brainInput = AbanBrain.processInput(text, { fromVoice });
+      brainRoute = AbanBrain.route(brainInput, appStateEarly, matchInstantCommand);
+      if (brainRoute.route === 'noise_drop') {
+        if (brainInput.dropReason !== 'duplicate_input') {
+          appendBotStatusBubble('ورودی نامفهوم یا نویز بود و نادیده گرفته شد.', false);
+        }
+        if (aiState.convoActive && aiState.isOpen && brainInput.dropReason !== 'duplicate_input') {
+          setOrbState('idle');
+          resumeConversationAfterReply(900);
+        } else if (orbState === 'thinking') {
+          setOrbState('idle');
+        }
+        return;
+      }
+      if (brainRoute.route === 'instant_command' && brainRoute.instantCmd) {
+        appendUserBubble(text, fromVoice);
+        executeInstantCommand(brainRoute.instantCmd, appStateEarly);
+        const instantVer = AbanBrain.verifyOutput({
+          text: brainRoute.instantCmd.reply || '',
+          spokenText: brainRoute.instantCmd.reply || '',
+          plan: null,
+          appState: appStateEarly
+        });
+        appendBrainReport({
+          input: brainInput,
+          route: 'instant_command',
+          autoFixes: [...(brainInput.autoFixes || []), ...(instantVer.autoFixes || [])],
+          verification: instantVer
+        });
+        return;
+      }
+    } else {
+      const instantCmd = matchInstantCommand(text, appStateEarly);
+      if (instantCmd) {
+        appendUserBubble(text, fromVoice);
+        executeInstantCommand(instantCmd, appStateEarly);
+        return;
+      }
     }
 
     if (!ensureGroqKeyPresent()) return;
@@ -2221,6 +2272,23 @@
         }
       } else {
         renderPlanCard(plan, appState, text);
+        let verifiedPlan = null;
+        if (typeof AbanBrain !== 'undefined') {
+          verifiedPlan = AbanBrain.verifyOutput({
+            text: plan.title || '',
+            plan,
+            appState
+          });
+          appendBrainReport({
+            input: brainInput,
+            route: brainRoute.route || 'llm_query',
+            autoFixes: [...(brainInput.autoFixes || []), ...(verifiedPlan.autoFixes || [])],
+            verification: verifiedPlan
+          });
+          if (verifiedPlan.status === 'warn' && verifiedPlan.warnings.length > 0) {
+            appendBotStatusBubble('⚠️ بررسی مغز مرکزی: ' + verifiedPlan.warnings.join(' | '), true);
+          }
+        }
         if (aiState.convoActive) {
           const spokenSummary =
             plan.intent === 'invoice'

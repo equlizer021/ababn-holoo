@@ -3074,3 +3074,51 @@ body {
     padding: 2px 9px;
   }
 }
+
+
+/* =====================================================================
+   v10.0 CENTRAL BRAIN VERIFICATION REPORT BADGE
+   ===================================================================== */
+.ai-brain-report {
+  margin-top: 6px;
+  font-size: 0.72rem;
+  border-radius: 8px;
+  background: rgba(15, 23, 42, 0.55);
+  border: 1px solid rgba(45, 212, 191, 0.18);
+  padding: 4px 8px;
+  color: rgba(226, 232, 240, 0.88);
+}
+
+.ai-brain-report summary {
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  list-style: none;
+  user-select: none;
+}
+
+.ai-brain-report summary::-webkit-details-marker {
+  display: none;
+}
+
+.ai-brain-badge-ok {
+  color: #6ee7b7;
+  font-weight: 700;
+}
+
+.ai-brain-badge-warn {
+  color: #fcd34d;
+  font-weight: 700;
+}
+
+.ai-brain-details-body {
+  margin-top: 5px;
+  padding-top: 5px;
+  border-top: 1px dashed rgba(148, 163, 184, 0.25);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  line-height: 1.5;
+  color: rgba(203, 213, 225, 0.88);
+}
