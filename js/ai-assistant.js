@@ -2849,8 +2849,139 @@
     })
   };
 
+
+  function bindV11PdfSuite() {
+    // 1. Vector PDF Invoice export button
+    $('btn-export-vector-pdf')?.addEventListener('click', () => {
+      if (typeof AbanPdfTools === 'undefined') return;
+      const appState = window.AbanApp && window.AbanApp.getState ? window.AbanApp.getState() : {};
+      const inv = {
+        invoiceNo: $('invoice-number-display')?.textContent?.trim() || `INV-${Date.now().toString().slice(-4)}`,
+        date: (typeof AbanData !== 'undefined' && AbanData.getTodayJalali) ? AbanData.getTodayJalali() : '',
+        customerName: $('invoice-customer-search')?.value?.trim() || 'مشتری محترم',
+        isProforma: $('mode-btn-proforma')?.classList.contains('active-proforma') || false,
+        lines: appState.draftInvoiceLines || [],
+        totalAmount: 0,
+        previousBalance: 0,
+        note: $('invoice-note-input')?.value?.trim() || ''
+      };
+      inv.totalAmount = inv.lines.reduce((s, l) => s + Number(l.lineTotal || 0), 0);
+      AbanPdfTools.exportInvoicePdf(inv);
+    });
+
+    // 2. Payment Attachment + AI Receipt / Check Scanner
+    $('payment-attachment-input')?.addEventListener('change', async (ev) => {
+      const file = ev.target.files && ev.target.files[0];
+      const statusEl = $('payment-scan-status');
+      if (!file || typeof AbanPdfTools === 'undefined') return;
+      if (statusEl) statusEl.textContent = 'در حال اسکن هوشمند فیش / چک...';
+      try {
+        let base64 = '';
+        let mimeType = file.type || 'image/jpeg';
+        if (/^image\//i.test(mimeType)) {
+          const dataUrl = await AbanPdfTools.compressImageDataUrl(file, 900, 0.65);
+          base64 = dataUrl.split(',')[1] || '';
+          mimeType = 'image/jpeg';
+        } else {
+          const buf = await file.arrayBuffer();
+          const bytes = new Uint8Array(buf);
+          let bin = '';
+          for (let i = 0; i < bytes.length; i += 1) bin += String.fromCharCode(bytes[i]);
+          base64 = btoa(bin);
+        }
+        const scan = await AbanPdfTools.scanReceiptOrCheckWithGemini(base64, mimeType);
+        if (scan.amount > 0 && $('payment-amount-input')) {
+          $('payment-amount-input').value = String(scan.amount);
+        }
+        const noteEl = $('payment-note-input');
+        const metaNote = AbanPdfTools.buildAttachmentNote(scan);
+        if (noteEl && metaNote) {
+          noteEl.value = noteEl.value ? `${noteEl.value} | ${metaNote}` : metaNote;
+        }
+        if (scan.docType === 'check' && scan.dueDate) {
+          AbanPdfTools.createCheckMaturityReminder(scan, $('payment-customer-name')?.textContent?.trim() || '');
+          if (statusEl) statusEl.textContent = `چک صیادی شناسایی شد (سررسید: ${scan.dueDate}) — یادآوری وصول ثبت شد.`;
+        } else if (statusEl) {
+          statusEl.textContent = `فیش واریزی اسکن شد: ${Number(scan.amount || 0).toLocaleString('fa-IR')} تومان (لطفاً قبل از ثبت بررسی کنید).`;
+        }
+      } catch (err) {
+        if (statusEl) statusEl.textContent = err.message || 'خطا در اسکن فایل پیوست.';
+      }
+    });
+
+    // 3. Blu Bank PDF Statement Importer
+    $('blubank-pdf-input')?.addEventListener('change', async (ev) => {
+      const file = ev.target.files && ev.target.files[0];
+      if (!file || typeof AbanPdfTools === 'undefined') return;
+      const appState = window.AbanApp && window.AbanApp.getState ? window.AbanApp.getState() : { customers: [], transactions: [] };
+      const host = document.querySelector('#view-transactions .glass-card');
+      try {
+        let entries = [];
+        const rawText = await AbanPdfTools.extractTextFromPdfFile(file);
+        if (rawText && rawText.length > 20) {
+          entries = AbanPdfTools.parseBluBankText(rawText);
+        }
+        if (!entries.length) {
+          const buf = await file.arrayBuffer();
+          const bytes = new Uint8Array(buf);
+          let bin = '';
+          for (let i = 0; i < bytes.length; i += 1) bin += String.fromCharCode(bytes[i]);
+          entries = await AbanPdfTools.extractBluBankWithGemini(btoa(bin), 'application/pdf');
+        }
+        entries = AbanPdfTools.matchBluBankEntriesToCustomers(entries, appState.customers || []);
+        entries = AbanPdfTools.detectDuplicateEntries(entries, appState.transactions || []);
+        if (host) {
+          let oldCard = $('blubank-preview-card');
+          if (oldCard) oldCard.remove();
+          const card = document.createElement('div');
+          card.id = 'blubank-preview-card';
+          card.className = 'blubank-preview-card';
+          const rows = entries.map((en, idx) => `
+            <label class="blubank-entry-row">
+              <input type="checkbox" data-idx="${idx}" ${en.isDuplicate ? '' : 'checked'} />
+              <span style="flex:1;">
+                <strong>${en.matchedCustomer || en.counterparty}</strong> — ${Number(en.amount || 0).toLocaleString('fa-IR')} تومان
+                <span style="opacity:0.7;">(${en.date}${en.trackingId ? ' • ' + en.trackingId : ''})</span>
+                ${en.isDuplicate ? '<span style="color:#fcd34d;font-weight:700;"> [تکراری]</span>' : ''}
+              </span>
+            </label>`).join('');
+          card.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+            <strong>پیش‌نمایش صورت‌حساب بلوبانک (${entries.length} ردیف)</strong>
+            <button type="button" class="btn btn-brass btn-sm" id="btn-approve-blubank">تایید و ثبت در گوگل شیت</button>
+          </div>${rows || '<div>ردیفی پیدا نشد.</div>'}`;
+          host.prepend(card);
+          $('btn-approve-blubank')?.addEventListener('click', async () => {
+            const checks = [...card.querySelectorAll('input[type="checkbox"]:checked')];
+            let saved = 0;
+            for (const chk of checks) {
+              const en = entries[Number(chk.dataset.idx)];
+              if (!en || typeof AbanAPI === 'undefined' || !AbanAPI.recordTransaction) continue;
+              await AbanAPI.recordTransaction({
+                type: en.type === 'debit' ? 'فاکتور' : 'دریافت وجه',
+                customerName: en.matchedCustomer || en.counterparty,
+                amount: en.amount,
+                date: en.date,
+                note: `بلوبانک${en.trackingId ? ` | پیگیری: ${en.trackingId}` : ''} | ${en.description || ''}`
+              });
+              saved += 1;
+            }
+            card.innerHTML = `<div style="color:#6ee7b7;font-weight:700;">✅ ${saved} ردیف پس از تایید ثبت و به گوگل شیت ارسال شد.</div>`;
+          });
+        }
+      } catch (err) {
+        if (host) {
+          const msg = document.createElement('div');
+          msg.className = 'blubank-preview-card';
+          msg.textContent = err.message || 'خطا در خواندن فایل PDF بلوبانک.';
+          host.prepend(msg);
+        }
+      }
+    });
+  }
+
   document.addEventListener('DOMContentLoaded', () => {
     initAssistantUI();
     bindOrbInteractions();
+    bindV11PdfSuite();
   });
 })();

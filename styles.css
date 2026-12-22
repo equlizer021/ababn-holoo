@@ -3122,3 +3122,53 @@ body {
   line-height: 1.5;
   color: rgba(203, 213, 225, 0.88);
 }
+
+
+/* =====================================================================
+   v11.0 FULL-SCREEN ASSISTANT & PDF SUITE
+   ===================================================================== */
+.ai-assistant-panel.open {
+  position: fixed !important;
+  inset: 0 !important;
+  width: 100dvw !important;
+  height: 100dvh !important;
+  max-width: 100dvw !important;
+  max-height: 100dvh !important;
+  border-radius: 0 !important;
+  z-index: 9999 !important;
+}
+
+.ai-exit-btn {
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.blubank-preview-card {
+  margin-top: 12px;
+  padding: 12px;
+  border-radius: 12px;
+  background: rgba(15, 23, 42, 0.85);
+  border: 1px solid rgba(45, 212, 191, 0.35);
+}
+
+.blubank-entry-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.16);
+  font-size: 0.82rem;
+}
+
+@media print {
+  body > *:not(#dedicated-print-mount) {
+    display: none !important;
+  }
+  #dedicated-print-mount {
+    display: block !important;
+    position: static !important;
+    width: 100% !important;
+    background: #ffffff !important;
+    color: #0f172a !important;
+  }
+}

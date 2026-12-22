@@ -10,7 +10,7 @@
     href="https://fonts.googleapis.com/css2?family=Vazirmatn:wght@300;400;500;600;700;800;900&display=swap"
     rel="stylesheet"
   />
-  <link rel="stylesheet" href="styles.css?v=10.1" />
+  <link rel="stylesheet" href="styles.css?v=11.0" />
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js" defer></script>
 </head>
 <body>
@@ -459,6 +459,7 @@
                 </svg>
                 <span>چاپ / دانلود PDF</span>
               </button>
+              <button type="button" id="btn-export-vector-pdf" class="btn btn-brass btn-sm">📄 ساخت PDF فاکتور</button>
 
               <button type="button" class="btn btn-ghost" id="btn-reset-invoice" title="پاکسازی فرم">
                 فرم جدید
@@ -659,6 +660,10 @@
             </div>
 
             <div class="toolbar-actions-wrap">
+              <label class="btn btn-cyan btn-sm" for="blubank-pdf-input" style="cursor:pointer;">
+                📄 ورود PDF بلوبانک
+              </label>
+              <input type="file" id="blubank-pdf-input" accept=".pdf,application/pdf" class="hidden" />
               <select id="tx-type-filter" class="select-control toolbar-auto-select">
                 <option value="all">همه انواع تراکنش</option>
                 <option value="invoice">فاکتور فروش (بدهکار)</option>
@@ -832,6 +837,12 @@
         <button type="submit" class="btn btn-emerald" style="width: 100%;">
           ثبت دریافت وجه و کسر از بدهی مشتری
         </button>
+      
+        <div class="form-group" style="margin-top: 8px;">
+          <label class="form-label" for="payment-attachment-input">پیوست فیش واریزی / چک صیادی (تصویر یا PDF — اسکن هوشمند)</label>
+          <input type="file" id="payment-attachment-input" class="input-control" accept="image/jpeg,image/png,image/webp,application/pdf,.pdf" style="padding:7px;" />
+          <div id="payment-scan-status" style="font-size:0.76rem;color:var(--text-secondary);margin-top:4px;"></div>
+        </div>
       </form>
 
       <!-- Customer Ledger History -->
@@ -1041,15 +1052,6 @@
         </button>
         <button
           type="button"
-          class="btn btn-ghost btn-sm"
-          id="ai-tts-toggle-btn"
-          title="فعال / غیرفعال کردن پاسخ صوتی (TTS)"
-          aria-pressed="false"
-        >
-          🔇 پاسخ صوتی
-        </button>
-        <button
-          type="button"
           class="btn btn-danger-ghost btn-sm hidden"
           id="ai-tts-stop-btn"
           title="توقف خواندن صوتی"
@@ -1067,7 +1069,15 @@
         <button type="button" class="btn btn-ghost btn-sm" id="ai-clear-chat-btn" title="پاکسازی گفتگو">
           پاکسازی
         </button>
-        <button type="button" class="btn btn-ghost btn-icon" id="ai-close-panel-btn" aria-label="بستن">✕</button>
+        <button
+          type="button"
+          class="btn btn-danger-ghost btn-sm ai-exit-btn"
+          id="ai-close-panel-btn"
+          title="خروج و بازگشت به داشبورد"
+          aria-label="خروج و بازگشت به داشبورد"
+        >
+          خروج / بازگشت به داشبورد
+        </button>
       </div>
     </div>
 
@@ -1269,10 +1279,11 @@
   <!-- Dedicated Print Mount for @media print -->
   <div id="dedicated-print-mount"></div>
 
-  <script src="js/data.js?v=10.1"></script>
-  <script src="js/api.js?v=10.1"></script>
-  <script src="js/app.js?v=10.1"></script>
-  <script src="js/brain.js?v=10.1"></script>
-  <script src="js/ai-assistant.js?v=10.1"></script>
+  <script src="js/data.js?v=11.0"></script>
+  <script src="js/api.js?v=11.0"></script>
+  <script src="js/app.js?v=11.0"></script>
+  <script src="js/brain.js?v=11.0"></script>
+  <script src="js/pdf-tools.js?v=11.0"></script>
+  <script src="js/ai-assistant.js?v=11.0"></script>
 </body>
 </html>
