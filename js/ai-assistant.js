@@ -794,12 +794,19 @@
       let dynamicThreshold = 0.028;
       let calibrated = false;
 
-      // Safety cap: stop after 20s in noisy environments
+      // Safety cap: stop after 25s in noisy environments
+      const NO_SPEECH_TIMEOUT_MS = 8000;
       aiState.vadMaxTimerId = setTimeout(() => {
         if (aiState.isRecording && aiState.convoActive) {
-          stopVoiceRecording(false);
+          if (!aiState.vadSpeechDetected) {
+            stopVoiceRecording(true);
+            setConversationMode(false);
+            setOrbState('idle', 'سکوت طولانی؛ برای ادامه گوی را بزن');
+          } else {
+            stopVoiceRecording(false);
+          }
         }
-      }, 20000);
+      }, 25000);
 
       const tick = () => {
         if (!aiState.isRecording || !aiState.convoActive) {
@@ -832,8 +839,14 @@
         if (rms > dynamicThreshold) {
           aiState.vadSpeechDetected = true;
           aiState.vadLastSoundAt = now;
-        } else if (aiState.vadSpeechDetected && now - aiState.vadLastSoundAt > 1600) {
-          // ~1.6s of silence after speech => auto stop & send
+        } else if (!aiState.vadSpeechDetected && now - aiState.vadLastSoundAt > NO_SPEECH_TIMEOUT_MS) {
+          // 8s of pure silence before speaking => cancel empty recording & pause cleanly
+          stopVoiceRecording(true);
+          setConversationMode(false);
+          setOrbState('idle', 'سکوت طولانی؛ برای ادامه گوی را بزن');
+          return;
+        } else if (aiState.vadSpeechDetected && now - aiState.vadLastSoundAt > 1850) {
+          // ~1.85s of silence after speech => patient for natural Persian pauses
           stopVoiceRecording(false);
           return;
         }
@@ -2579,11 +2592,11 @@
     updateLiveButtonUI(true);
     setOrbState('thinking', 'در حال اتصال به Gemini Live...');
     const res = await window.AbanGeminiLive.startLiveSession({
-      onStateChange: (nextState) => {
+      onStateChange: (nextState, customLabel) => {
         if (nextState === 'idle') {
           updateLiveButtonUI(false);
         }
-        setOrbState(nextState);
+        setOrbState(nextState, customLabel || undefined);
       },
       onMicEnergy: (level) => {
         orbAudioLevel = Math.max(0, Math.min(1, Number(level) || 0));

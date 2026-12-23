@@ -1,13 +1,19 @@
 /**
- * حالت زنده صوت‌به‌صوت Gemini Live API (AbanGeminiLive)
+ * حالت زنده صوت‌به‌صوت Gemini Live API (AbanGeminiLive) — v13.1 Low-Latency VAD Fix
  * Bidirectional real-time WebSocket voice assistant («⚡ زنده (Jarvis)»)
  * - Endpoint: wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent
  * - Model: models/gemini-4-live (Free tier compatible, Stable/GA) -> fallback: models/gemini-live-1
- * - Input: 16kHz mono Int16 PCM little-endian (downsampled safely from 44.1kHz / 48kHz)
+ * - Low-latency chunking: ScriptProcessorNode bufferSize=1024 (~21.3ms @48kHz, ~23.2ms @44.1kHz)
+ * - Input: 16kHz mono Int16 PCM little-endian (mimeType: audio/pcm;rate=16000)
  * - Output: 24kHz mono Int16 PCM streamed gaplessly via AudioBufferSourceNode
- * - True Barge-In: stops & clears all queued playback nodes on serverContent.interrupted
- * - Safe Read-Only Live Tool Calling + Navigation
- * - Automatic clean teardown & fallback to standard v12 voice pipeline on any error
+ * - Server VAD Tuning (Dec 2026 spec):
+ *     * startOfSpeechSensitivity: START_SENSITIVITY_HIGH
+ *     * endOfSpeechSensitivity:   END_SENSITIVITY_LOW
+ *     * prefixPaddingMs:          300
+ *     * silenceDurationMs:        1350
+ * - Speaker Echo Gate: raises barge-in threshold while AI audio is actively playing
+ * - Client Idle Silence Watchdog: 12s silence -> sends audioStreamEnd:true & pauses mic cleanly
+ * - Hard Utterance Cap: 25s max single continuous turn in noisy workshops
  */
 (function () {
   'use strict';
@@ -16,7 +22,23 @@
   const LIVE_MODELS = ['models/gemini-4-live', 'models/gemini-live-1'];
   const INPUT_SAMPLE_RATE = 16000;
   const OUTPUT_SAMPLE_RATE = 24000;
+  const SCRIPT_BUFFER_SIZE = 1024; // ~21.3ms @48kHz, ~23.2ms @44.1kHz (was 4096 = 85ms+)
   const CONNECT_TIMEOUT_MS = 10000;
+
+  const VAD_DEFAULTS = {
+    startOfSpeechSensitivity: 'START_SENSITIVITY_HIGH',
+    endOfSpeechSensitivity: 'END_SENSITIVITY_LOW',
+    prefixPaddingMs: 300,
+    silenceDurationMs: 1350,
+    idleSilenceTimeoutMs: 12000,
+    maxUtteranceMs: 25000,
+    calibrationMs: 400,
+    minSpeechThreshold: 0.018,
+    maxSpeechThreshold: 0.095,
+    bargeInMinThreshold: 0.085,
+    bargeInNoiseMultiplier: 4.5,
+    bargeInConsecutiveFrames: 2
+  };
 
   function toEnglishDigits(str) {
     return String(str ?? '')
@@ -38,7 +60,6 @@
     return Number(toEnglishDigits(v).replace(/[^\d.-]/g, '')) || 0;
   }
 
-
   let session = {
     active: false,
     connecting: false,
@@ -53,12 +74,77 @@
     modelIndex: 0,
     setupDone: false,
     connectTimer: null,
-    callbacks: {}
+    watchdogTimer: null,
+    callbacks: {},
+    // v13.1 adaptive VAD & idle watchdog state
+    ambientFloor: 0.006,
+    calibrationSamples: [],
+    calibrated: false,
+    calibrationStartedAt: 0,
+    idleListenSince: 0,
+    lastSpeechAt: 0,
+    turnStartedAt: 0,
+    hasSpokenInCurrentTurn: false,
+    bargeInStreak: 0
   };
 
   // =====================================================================
-  // AUDIO DSP HELPERS (pure, unit-testable)
+  // AUDIO DSP & VAD HELPERS (pure, unit-testable)
   // =====================================================================
+  function computeRms(float32Input) {
+    if (!float32Input || !float32Input.length) return 0;
+    let sumSq = 0;
+    for (let i = 0; i < float32Input.length; i += 1) {
+      const s = Number.isFinite(float32Input[i]) ? float32Input[i] : 0;
+      sumSq += s * s;
+    }
+    return Math.sqrt(sumSq / float32Input.length);
+  }
+
+  function computeSpeechThreshold(ambientFloor) {
+    const floor = Number.isFinite(ambientFloor) ? Math.max(0, ambientFloor) : 0;
+    return Math.min(VAD_DEFAULTS.maxSpeechThreshold, Math.max(VAD_DEFAULTS.minSpeechThreshold, floor * 2.6 + 0.012));
+  }
+
+  function computeBargeInThreshold(ambientFloor) {
+    const floor = Number.isFinite(ambientFloor) ? Math.max(0, ambientFloor) : 0;
+    return Math.max(VAD_DEFAULTS.bargeInMinThreshold, floor * VAD_DEFAULTS.bargeInNoiseMultiplier);
+  }
+
+  function calibrateNoiseFloor(samples) {
+    if (!Array.isArray(samples) || !samples.length) return 0.006;
+    const clean = samples.filter((v) => Number.isFinite(v) && v >= 0).sort((a, b) => a - b);
+    if (!clean.length) return 0.006;
+    return clean[Math.floor(clean.length / 2)];
+  }
+
+  function shouldForwardMicFrame({ rms, isAiSpeaking, ambientFloor, bargeInStreak }) {
+    if (!isAiSpeaking) {
+      return { forward: true, nextStreak: 0, isSpeech: rms > computeSpeechThreshold(ambientFloor) };
+    }
+    const bargeThreshold = computeBargeInThreshold(ambientFloor);
+    if (rms >= bargeThreshold) {
+      const nextStreak = (bargeInStreak || 0) + 1;
+      return {
+        forward: nextStreak >= VAD_DEFAULTS.bargeInConsecutiveFrames,
+        nextStreak,
+        isSpeech: nextStreak >= VAD_DEFAULTS.bargeInConsecutiveFrames
+      };
+    }
+    return { forward: false, nextStreak: 0, isSpeech: false };
+  }
+
+  function evaluateIdleWatchdog({ now, isAiSpeaking, setupDone, idleListenSince, hasSpokenInCurrentTurn, turnStartedAt }) {
+    if (!setupDone || isAiSpeaking) return { action: 'none' };
+    if (!hasSpokenInCurrentTurn && idleListenSince > 0 && now - idleListenSince >= VAD_DEFAULTS.idleSilenceTimeoutMs) {
+      return { action: 'idle_timeout', label: 'سکوت طولانی؛ برای ادامه گوی را بزن' };
+    }
+    if (hasSpokenInCurrentTurn && turnStartedAt > 0 && now - turnStartedAt >= VAD_DEFAULTS.maxUtteranceMs) {
+      return { action: 'max_utterance' };
+    }
+    return { action: 'none' };
+  }
+
   function downsampleFloat32ToInt16Pcm(float32Input, inputSampleRate, targetSampleRate = INPUT_SAMPLE_RATE) {
     if (!float32Input || !float32Input.length) return new Int16Array(0);
     const inRate = Number(inputSampleRate) || targetSampleRate;
@@ -117,12 +203,11 @@
       const buf = Buffer.from(clean, 'base64');
       bytes = new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
     }
-    // Ensure even byte length for Int16Array alignment
     const alignedLen = bytes.byteLength - (bytes.byteLength % 2);
     const out = new Int16Array(alignedLen / 2);
     const view = new DataView(bytes.buffer, bytes.byteOffset, alignedLen);
     for (let i = 0; i < out.length; i += 1) {
-      out[i] = view.getInt16(i * 2, true); // little-endian
+      out[i] = view.getInt16(i * 2, true);
     }
     return out;
   }
@@ -191,6 +276,14 @@
             voiceConfig: {
               prebuiltVoiceConfig: { voiceName: 'Kore' }
             }
+          }
+        },
+        realtimeInputConfig: {
+          automaticActivityDetection: {
+            startOfSpeechSensitivity: VAD_DEFAULTS.startOfSpeechSensitivity,
+            endOfSpeechSensitivity: VAD_DEFAULTS.endOfSpeechSensitivity,
+            prefixPaddingMs: VAD_DEFAULTS.prefixPaddingMs,
+            silenceDurationMs: VAD_DEFAULTS.silenceDurationMs
           }
         },
         systemInstruction: {
@@ -279,6 +372,20 @@
     return { ok: false, error: `ابزار ناشناخته: ${name}` };
   }
 
+  function sendAudioStreamEnd() {
+    if (session.ws && session.ws.readyState === 1) {
+      try {
+        session.ws.send(JSON.stringify({ realtimeInput: { audioStreamEnd: true } }));
+      } catch (e) {}
+    }
+  }
+
+  function resetIdleTimer() {
+    session.idleListenSince = Date.now();
+    session.hasSpokenInCurrentTurn = false;
+    session.turnStartedAt = 0;
+  }
+
   // =====================================================================
   // PLAYBACK & BARGE-IN
   // =====================================================================
@@ -315,10 +422,12 @@
     src.start(startAt);
     session.nextPlayTime = startAt + buffer.duration;
     session.activeSources.push(src);
+    session.idleListenSince = 0; // pause idle watchdog while AI speaks
     src.onended = () => {
       session.activeSources = session.activeSources.filter((s) => s !== src);
-      if (session.active && session.activeSources.length === 0 && session.callbacks.onStateChange) {
-        session.callbacks.onStateChange('listening');
+      if (session.active && session.activeSources.length === 0) {
+        resetIdleTimer();
+        if (session.callbacks.onStateChange) session.callbacks.onStateChange('listening');
       }
     };
     if (session.callbacks.onStateChange) session.callbacks.onStateChange('speaking');
@@ -327,15 +436,28 @@
   // =====================================================================
   // CLEAN TEARDOWN
   // =====================================================================
-  function stopLiveSession(reason = '') {
+  function stopLiveSession(reason = '', customIdleLabel = '') {
     if (session.connectTimer) {
       clearTimeout(session.connectTimer);
       session.connectTimer = null;
     }
+    if (session.watchdogTimer) {
+      clearInterval(session.watchdogTimer);
+      session.watchdogTimer = null;
+    }
     const wasActive = session.active || session.connecting;
+    if (session.setupDone && session.ws && session.ws.readyState === 1) {
+      sendAudioStreamEnd();
+    }
     session.active = false;
     session.connecting = false;
     session.setupDone = false;
+    session.hasSpokenInCurrentTurn = false;
+    session.idleListenSince = 0;
+    session.turnStartedAt = 0;
+    session.bargeInStreak = 0;
+    session.calibrationSamples = [];
+    session.calibrated = false;
 
     clearPlaybackQueue();
 
@@ -369,11 +491,32 @@
     }
 
     if (wasActive && session.callbacks.onStateChange) {
-      session.callbacks.onStateChange('idle');
+      session.callbacks.onStateChange('idle', customIdleLabel || '');
     }
     if (wasActive && reason && session.callbacks.onFallback) {
       session.callbacks.onFallback(reason);
     }
+  }
+
+  function runWatchdogTick(now = Date.now()) {
+    const verdict = evaluateIdleWatchdog({
+      now,
+      isAiSpeaking: session.activeSources.length > 0,
+      setupDone: session.setupDone,
+      idleListenSince: session.idleListenSince,
+      hasSpokenInCurrentTurn: session.hasSpokenInCurrentTurn,
+      turnStartedAt: session.turnStartedAt
+    });
+    if (verdict.action === 'idle_timeout') {
+      stopLiveSession('', verdict.label);
+      return verdict;
+    }
+    if (verdict.action === 'max_utterance') {
+      sendAudioStreamEnd();
+      resetIdleTimer();
+      return verdict;
+    }
+    return verdict;
   }
 
   async function handleServerMessage(rawEvent) {
@@ -393,6 +536,7 @@
         clearTimeout(session.connectTimer);
         session.connectTimer = null;
       }
+      resetIdleTimer();
       if (session.callbacks.onStateChange) session.callbacks.onStateChange('listening');
       if (session.ws && session.ws.readyState === 1) {
         const appState = session.callbacks.getAppState ? session.callbacks.getAppState() : {};
@@ -420,6 +564,7 @@
     if (msg.serverContent) {
       if (msg.serverContent.interrupted) {
         clearPlaybackQueue();
+        resetIdleTimer();
         if (session.callbacks.onStateChange) session.callbacks.onStateChange('listening');
         return;
       }
@@ -430,6 +575,7 @@
         }
       }
       if (msg.serverContent.turnComplete && session.activeSources.length === 0) {
+        resetIdleTimer();
         if (session.callbacks.onStateChange) session.callbacks.onStateChange('listening');
       }
     }
@@ -456,6 +602,11 @@
 
     session.connecting = true;
     session.setupDone = false;
+    session.ambientFloor = 0.006;
+    session.calibrationSamples = [];
+    session.calibrated = false;
+    session.calibrationStartedAt = 0;
+    session.bargeInStreak = 0;
     const modelId = LIVE_MODELS[session.modelIndex % LIVE_MODELS.length];
     const wsUrl = `${WS_BASE_URL}?key=${encodeURIComponent(apiKey)}`;
 
@@ -495,18 +646,48 @@
               session.outputCtx = outCtx;
 
               const src = inCtx.createMediaStreamSource(stream);
-              const proc = inCtx.createScriptProcessor(4096, 1, 1);
+              // Low-latency 1024-sample buffer (~21ms @48kHz, ~23ms @44.1kHz)
+              const proc = inCtx.createScriptProcessor(SCRIPT_BUFFER_SIZE, 1, 1);
               session.sourceNode = src;
               session.processor = proc;
+              session.calibrationStartedAt = Date.now();
 
               proc.onaudioprocess = (ev) => {
                 if (!session.active || !session.setupDone || !session.ws || session.ws.readyState !== 1) return;
                 const inputData = ev.inputBuffer.getChannelData(0);
-                // Feed mic energy to Neural Orb
-                let sumSq = 0;
-                for (let i = 0; i < inputData.length; i += 1) sumSq += inputData[i] * inputData[i];
-                const rms = Math.sqrt(sumSq / inputData.length);
-                if (session.callbacks.onMicEnergy) session.callbacks.onMicEnergy(Math.min(1, rms * 10));
+                const rms = computeRms(inputData);
+                const now = Date.now();
+
+                // Lightweight ambient noise calibration over the first ~400ms
+                if (!session.calibrated && session.activeSources.length === 0) {
+                  session.calibrationSamples.push(rms);
+                  if (now - session.calibrationStartedAt >= VAD_DEFAULTS.calibrationMs) {
+                    session.ambientFloor = calibrateNoiseFloor(session.calibrationSamples);
+                    session.calibrated = true;
+                  }
+                }
+
+                const gate = shouldForwardMicFrame({
+                  rms,
+                  isAiSpeaking: session.activeSources.length > 0,
+                  ambientFloor: session.ambientFloor,
+                  bargeInStreak: session.bargeInStreak
+                });
+                session.bargeInStreak = gate.nextStreak;
+
+                if (gate.isSpeech) {
+                  if (!session.hasSpokenInCurrentTurn) {
+                    session.hasSpokenInCurrentTurn = true;
+                    session.turnStartedAt = now;
+                  }
+                  session.lastSpeechAt = now;
+                }
+
+                if (session.callbacks.onMicEnergy) {
+                  session.callbacks.onMicEnergy(gate.forward ? Math.min(1, rms * 10) : 0);
+                }
+
+                if (!gate.forward) return;
 
                 const pcm16 = downsampleFloat32ToInt16Pcm(inputData, inCtx.sampleRate, INPUT_SAMPLE_RATE);
                 session.ws.send(JSON.stringify({
@@ -525,6 +706,7 @@
           }
           session.active = true;
           session.connecting = false;
+          session.watchdogTimer = setInterval(() => runWatchdogTick(Date.now()), 500);
         } catch (err) {
           stopLiveSession('دسترسی میکروفون یا شروع صوت زنده ناموفق بود؛ به حالت استاندارد برگشتم.');
         }
@@ -565,6 +747,9 @@
       active: session.active,
       connecting: session.connecting,
       setupDone: session.setupDone,
+      bufferSize: SCRIPT_BUFFER_SIZE,
+      ambientFloor: session.ambientFloor,
+      hasSpokenInCurrentTurn: session.hasSpokenInCurrentTurn,
       queuedSources: session.activeSources.length,
       nextPlayTime: session.nextPlayTime
     };
@@ -575,6 +760,14 @@
     LIVE_MODELS,
     INPUT_SAMPLE_RATE,
     OUTPUT_SAMPLE_RATE,
+    SCRIPT_BUFFER_SIZE,
+    VAD_DEFAULTS,
+    computeRms,
+    computeSpeechThreshold,
+    computeBargeInThreshold,
+    calibrateNoiseFloor,
+    shouldForwardMicFrame,
+    evaluateIdleWatchdog,
     downsampleFloat32ToInt16Pcm,
     int16ToBase64,
     base64ToInt16,
@@ -589,6 +782,7 @@
     // Exposed for deterministic Node multi-pass testing
     _handleServerMessage: handleServerMessage,
     _clearPlaybackQueue: clearPlaybackQueue,
+    _runWatchdogTick: runWatchdogTick,
     _setTestSession: (patch) => { Object.assign(session, patch); }
   };
 })();
