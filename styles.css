@@ -3386,3 +3386,35 @@ input[type="number"],
     scroll-behavior: auto !important;
   }
 }
+
+
+/* ==========================================================================
+   v13.0 — Gemini Live Bidirectional Mode («⚡ زنده (Jarvis)»)
+   ========================================================================== */
+.ai-live-btn {
+  white-space: nowrap;
+  font-weight: 700;
+}
+
+.ai-live-btn.ai-live-active {
+  background: var(--color-primary, #1f5f7a);
+  border-color: var(--color-brass, #b08439);
+  color: #ffffff;
+  box-shadow: 0 0 0 3px rgba(176, 132, 57, 0.28);
+  animation: aiLivePulse 1.9s ease-in-out infinite;
+}
+
+@keyframes aiLivePulse {
+  0%, 100% {
+    box-shadow: 0 0 0 2px rgba(176, 132, 57, 0.28);
+  }
+  50% {
+    box-shadow: 0 0 0 6px rgba(31, 95, 122, 0.22);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ai-live-btn.ai-live-active {
+    animation: none;
+  }
+}

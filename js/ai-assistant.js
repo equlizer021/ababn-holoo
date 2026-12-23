@@ -2551,6 +2551,58 @@
     }
   }
 
+
+  function updateLiveButtonUI(active) {
+    const btn = $('ai-live-toggle-btn');
+    if (!btn) return;
+    btn.classList.toggle('ai-live-active', Boolean(active));
+    btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+    btn.textContent = active ? '🟢 زنده فعال (توقف)' : '⚡ زنده (Jarvis)';
+  }
+
+  async function toggleGeminiLiveMode() {
+    if (typeof window.AbanGeminiLive === 'undefined') {
+      appendBotStatusBubble('ماژول حالت زنده در دسترس نیست.', true);
+      return;
+    }
+    if (window.AbanGeminiLive.isActive()) {
+      window.AbanGeminiLive.stopLiveSession('');
+      updateLiveButtonUI(false);
+      setOrbState('idle');
+      return;
+    }
+    // Stop standard recording / conversation / TTS before starting live mode
+    if (aiState.convoActive) setConversationMode(false);
+    if (aiState.isRecording) stopVoiceRecording(true);
+    stopSpeaking();
+
+    updateLiveButtonUI(true);
+    setOrbState('thinking', 'در حال اتصال به Gemini Live...');
+    const res = await window.AbanGeminiLive.startLiveSession({
+      onStateChange: (nextState) => {
+        if (nextState === 'idle') {
+          updateLiveButtonUI(false);
+        }
+        setOrbState(nextState);
+      },
+      onMicEnergy: (level) => {
+        orbAudioLevel = Math.max(0, Math.min(1, Number(level) || 0));
+      },
+      onFallback: (reason) => {
+        updateLiveButtonUI(false);
+        setOrbState('idle');
+        if (reason) appendBotStatusBubble(reason, true);
+        if (aiState.isOpen && typeof setConversationMode === 'function') {
+          setConversationMode(true);
+        }
+      },
+      getAppState: () => (window.AbanApp && window.AbanApp.getState ? window.AbanApp.getState() : { customers: [], items: [], transactions: [] })
+    });
+    if (!res || !res.ok) {
+      updateLiveButtonUI(false);
+    }
+  }
+
   function toggleAssistantPanel(forceState) {
     const panel = $('ai-assistant-panel');
     const fab = $('ai-assistant-fab');
@@ -2567,6 +2619,10 @@
         setTimeout(() => $('ai-text-input')?.focus(), 180);
       }
     } else {
+      if (typeof window.AbanGeminiLive !== 'undefined' && window.AbanGeminiLive.isActive()) {
+        window.AbanGeminiLive.stopLiveSession('');
+        updateLiveButtonUI(false);
+      }
       if (aiState.convoActive) {
         setConversationMode(false);
       } else {
@@ -2644,6 +2700,7 @@
       });
     }
 
+    $('ai-live-toggle-btn')?.addEventListener('click', () => { toggleGeminiLiveMode(); });
     $('ai-convo-toggle-btn')?.addEventListener('click', () => setConversationMode(!aiState.convoActive));
     $('ai-tts-toggle-btn')?.addEventListener('click', () => setTtsEnabled(!isTtsEnabled()));
     $('ai-tts-stop-btn')?.addEventListener('click', stopSpeaking);
@@ -2808,6 +2865,12 @@
 
     function bindOrbInteractions() {
     $('ai-orb-btn')?.addEventListener('click', () => {
+      if (typeof window.AbanGeminiLive !== 'undefined' && window.AbanGeminiLive.isActive()) {
+        window.AbanGeminiLive.stopLiveSession('');
+        updateLiveButtonUI(false);
+        setOrbState('idle');
+        return;
+      }
       if (aiState.convoActive) {
         setConversationMode(false);
         return;
