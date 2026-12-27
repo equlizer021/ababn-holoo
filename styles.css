@@ -3507,3 +3507,54 @@ input[type="number"],
   border-radius: 8px;
   padding: 5px 8px;
 }
+
+
+/* ==========================================================================
+   v15.0 — Fix File Card & Action Button Clipping on Mobile & Narrow Panels
+   ========================================================================== */
+.ai-file-card,
+.ai-confirm-card,
+.ai-preview-card {
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+  overflow: hidden;
+}
+
+.ai-file-card .ai-card-head,
+.ai-file-card .ai-card-body,
+.ai-confirm-card .ai-card-body,
+.ai-file-card label,
+.ai-file-card label span {
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.ai-file-card .ai-card-actions,
+.ai-confirm-card .ai-card-actions,
+.ai-preview-card .ai-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+.ai-file-card .ai-card-actions .btn,
+.ai-confirm-card .ai-card-actions .btn,
+.ai-preview-card .ai-card-actions .btn {
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 44px;
+  box-sizing: border-box;
+  white-space: normal;
+  line-height: 1.45;
+  text-align: center;
+  overflow-wrap: anywhere;
+  padding: 9px 12px;
+}

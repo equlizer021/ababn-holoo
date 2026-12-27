@@ -903,7 +903,7 @@ window.AbanAPI = (function () {
     throw lastErr || new Error('خطا در تبدیل صوت به متن.');
   }
 
-  function buildAccountingSystemPrompt({ customers = [], items = [] } = {}) {
+  function buildAccountingSystemPrompt({ customers = [], items = [], liveSnapshot = null } = {}) {
     const assistantName = getAssistantName();
     const compactCustomers = customers.map((c) => ({
       code: c['کد مشتری'],
@@ -919,6 +919,10 @@ window.AbanAPI = (function () {
       price: AbanData.parseAmount(it['قیمت واحد (تومان)'])
     }));
 
+    const snap = liveSnapshot || (typeof window !== 'undefined' && window.AbanContext ? window.AbanContext.getLiveSnapshot() : null);
+    const liveContextBlock = (snap && typeof window !== 'undefined' && window.AbanContext)
+      ? window.AbanContext.formatSnapshotForPrompt(snap)
+      : '';
     return [
       `You are "${assistantName}", a sharp, friendly Persian accounting assistant for "آبان کلکتور" (brass manifolds & plumbing fittings).`,
       'Return ONLY a valid JSON object matching the schema below. Never compute final invoice sums, balances, or audit math yourself—only extract structured fields accurately.',
@@ -960,7 +964,10 @@ window.AbanAPI = (function () {
       '{ "intent": "query", "query_type": "price" | "customer_balance" | "debtors" | "summary" | "general", "customerCode": "", "customerName": "", "itemCode": "", "itemName": "", "reply_fa": "short helpful Persian reply if general" }',
       '',
       `LIVE_CUSTOMERS: ${JSON.stringify(compactCustomers)}`,
-      `LIVE_ITEMS: ${JSON.stringify(compactItems)}`
+      `LIVE_ITEMS: ${JSON.stringify(compactItems)}`,
+      '',
+      'CRITICAL AWARENESS RULE: NEVER claim "نمی‌بینم" (I cannot see), "فایل را نمی‌بینم", "دسترسی ندارم", or "مجوز ندارم" for site state, uploaded files, rows, customers, or supported accounting actions. Always inspect the live snapshot below first.',
+      liveContextBlock
     ].join('\n');
   }
 
@@ -990,7 +997,7 @@ window.AbanAPI = (function () {
     }
   }
 
-  async function parseAccountingIntentWithGroq(userText, { customers = [], items = [] } = {}) {
+  async function parseAccountingIntentWithGroq(userText, { customers = [], items = [], liveSnapshot = null } = {}) {
     const key = getGroqApiKey();
     if (!key) {
       throw new Error('GROQ_KEY_MISSING');
@@ -1002,7 +1009,7 @@ window.AbanAPI = (function () {
 
     const preferredModel = getGroqChatModel();
     const modelsToTry = [...new Set([preferredModel, DEFAULT_GROQ_CHAT_MODEL, FALLBACK_GROQ_CHAT_MODEL])];
-    const systemPrompt = buildAccountingSystemPrompt({ customers, items });
+    const systemPrompt = buildAccountingSystemPrompt({ customers, items, liveSnapshot });
 
     let lastErr = null;
     for (let i = 0; i < modelsToTry.length; i += 1) {
@@ -1063,7 +1070,7 @@ window.AbanAPI = (function () {
     throw lastErr || new Error('خطا در پردازش دستور با Groq.');
   }
 
-  async function parseAccountingIntentWithGemini(userText, { customers = [], items = [] } = {}) {
+  async function parseAccountingIntentWithGemini(userText, { customers = [], items = [], liveSnapshot = null } = {}) {
     const key = getGeminiApiKey();
     if (!key) {
       throw new Error('GEMINI_KEY_MISSING');
@@ -1075,7 +1082,7 @@ window.AbanAPI = (function () {
 
     const preferredModel = getGeminiModel();
     const modelsToTry = [...new Set([preferredModel, ...GEMINI_MODELS])];
-    const systemPrompt = buildAccountingSystemPrompt({ customers, items });
+    const systemPrompt = buildAccountingSystemPrompt({ customers, items, liveSnapshot });
 
     let lastErr = null;
     for (let i = 0; i < modelsToTry.length; i += 1) {
@@ -1359,6 +1366,7 @@ window.AbanAPI = (function () {
     saveGeminiModel,
     parseAccountingIntentWithGroq,
     parseAccountingIntentWithGemini,
+    buildAccountingSystemPrompt,
     parseAccountingIntent,
     GEMINI_TTS_MODELS,
     DEFAULT_GEMINI_TTS_VOICE,

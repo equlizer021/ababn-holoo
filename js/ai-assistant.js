@@ -37,7 +37,8 @@
     vadLastSoundAt: 0,
     pendingActions: new Map(),
     lastPendingActionId: null,
-    lastFileContext: null
+    lastFileContext: null,
+    recentHistory: []
   };
 
   function $(id) {
@@ -2299,9 +2300,15 @@
     try {
       const appState = window.AbanApp ? window.AbanApp.getState() : { customers: [], items: [], transactions: [] };
       const normalizedText = normalizePersianColloquial(text);
+      pushRecentHistory('user', text);
+      syncLiveContext(`[پیام تایپ‌شده جدید کاربر در چت]: ${text}`);
+      const liveSnapshot = (typeof window.AbanContext !== 'undefined')
+        ? window.AbanContext.getLiveSnapshot(appState, getContextExtras())
+        : null;
       const parsed = await AbanAPI.parseAccountingIntent(normalizedText, {
         customers: appState.customers,
-        items: appState.items
+        items: appState.items,
+        liveSnapshot
       });
 
       loader.remove();
@@ -2605,6 +2612,41 @@
     btn.textContent = active ? '🟢 زنده فعال (توقف)' : '⚡ زنده (Jarvis)';
   }
 
+
+  function pushRecentHistory(role, text) {
+    const clean = String(text || '').trim().slice(0, 300);
+    if (!clean) return;
+    aiState.recentHistory.push({ role, text: clean, at: Date.now() });
+    if (aiState.recentHistory.length > 8) {
+      aiState.recentHistory = aiState.recentHistory.slice(-8);
+    }
+  }
+
+  function getContextExtras() {
+    const activeAction = aiState.lastPendingActionId
+      ? aiState.pendingActions.get(aiState.lastPendingActionId)
+      : null;
+    return {
+      activeTab: (typeof window.AbanContext !== 'undefined' && window.AbanContext.getActiveTabName)
+        ? window.AbanContext.getActiveTabName()
+        : 'dashboard',
+      lastUploadedFile: aiState.lastFileContext || null,
+      activePendingAction: activeAction ? { ...activeAction, actionId: aiState.lastPendingActionId } : null,
+      recentHistory: aiState.recentHistory.slice(-8)
+    };
+  }
+
+  function syncLiveContext(note) {
+    if (typeof window.AbanGeminiLive === 'undefined' || !window.AbanGeminiLive.isActive()) return;
+    if (typeof window.AbanGeminiLive.pushContextUpdate !== 'function') return;
+    const msg = note || (
+      typeof window.AbanContext !== 'undefined'
+        ? window.AbanContext.formatSnapshotForPrompt(window.AbanContext.getLiveSnapshot(undefined, getContextExtras()))
+        : ''
+    );
+    if (msg) window.AbanGeminiLive.pushContextUpdate(msg);
+  }
+
   async function toggleGeminiLiveMode() {
     if (typeof window.AbanGeminiLive === 'undefined') {
       appendBotStatusBubble('ماژول حالت زنده در دسترس نیست.', true);
@@ -2644,6 +2686,7 @@
       onProposeAction: (proposal) => stagePendingAction(proposal, 'jarvis-live'),
       onConfirmAction: (actionId) => confirmLatestPendingAction(actionId),
       onCancelAction: (actionId) => cancelLatestPendingAction(actionId),
+      getContextExtras,
       getAppState: () => (window.AbanApp && window.AbanApp.getState ? window.AbanApp.getState() : { customers: [], items: [], transactions: [] })
     });
     if (!res || !res.ok) {
@@ -3115,7 +3158,10 @@
   }
 
   function renderFileReviewCard(summary) {
+    summary.pendingFileImport = Boolean(summary.rows && summary.rows.length > 0);
     aiState.lastFileContext = summary;
+    pushRecentHistory('assistant', `فایل «${summary.fileName}» (${summary.rowCount} ردیف، جمع ${Number(summary.totalAmount || 0).toLocaleString('fa-IR')} تومان) بررسی شد.`);
+    syncLiveContext(`[فایل جدید در چت آپلود و بررسی شد]: نام=«${summary.fileName}»، تعداد ردیف=${summary.rowCount}، جمع=${summary.totalAmount}، ردیف‌ها=${JSON.stringify((summary.rows || []).slice(0, 15))}`);
     const body = $('ai-chat-messages');
     if (!body) return;
     const card = document.createElement('div');
@@ -3252,6 +3298,12 @@
     if (panel && overlay) {
       panel.addEventListener('dragover', (e) => { e.preventDefault(); overlay.classList.remove('hidden'); });
       panel.addEventListener('dragleave', (e) => { if (e.target === overlay || e.target === panel) overlay.classList.add('hidden'); });
+    document.querySelectorAll('[data-view]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const nextTab = btn.getAttribute('data-view');
+        if (nextTab) syncLiveContext(`[تغییر تب در سایت]: کاربر به تب «${nextTab}» رفت.`);
+      });
+    });
       panel.addEventListener('drop', async (e) => {
         e.preventDefault();
         overlay.classList.add('hidden');
@@ -3276,6 +3328,8 @@
     confirmLatestPendingAction,
     cancelLatestPendingAction,
     getLastFileContext: () => aiState.lastFileContext,
+    getContextExtras,
+    syncLiveContext,
     getStatus: () => ({
       isBusy: aiState.isBusy,
       isRecording: aiState.isRecording,

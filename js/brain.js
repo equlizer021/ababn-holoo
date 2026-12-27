@@ -456,6 +456,153 @@
     });
   }
 
+
+  // =========================================================================
+  // v15.0 — UNIFIED REAL-TIME SITE CONTEXT HUB (AbanContext)
+  // =========================================================================
+  function ctxToEnDigits(str) {
+    return String(str ?? '')
+      .replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 1776))
+      .replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 1632));
+  }
+
+  function ctxParseNum(val) {
+    return Number(ctxToEnDigits(val).replace(/[^\d.-]/g, '')) || 0;
+  }
+
+  function getActiveTabName() {
+    try {
+      if (typeof document !== 'undefined') {
+        const activeBtn = document.querySelector('.nav-btn.active[data-view], .mobile-nav-btn.active[data-view]');
+        if (activeBtn) return activeBtn.getAttribute('data-view') || 'dashboard';
+        const activeSec = document.querySelector('.view-section.active');
+        if (activeSec && activeSec.id) return activeSec.id.replace(/^view-/, '');
+      }
+    } catch (e) {}
+    return 'dashboard';
+  }
+
+  function getLiveSnapshot(appStateInput, extrasInput) {
+    const appState = appStateInput || (typeof window !== 'undefined' && window.AbanApp && window.AbanApp.getState ? window.AbanApp.getState() : {});
+    const extras = extrasInput || (typeof window !== 'undefined' && window.AbanAI && window.AbanAI.getContextExtras ? window.AbanAI.getContextExtras() : {});
+
+    const customers = Array.isArray(appState.customers) ? appState.customers : [];
+    const items = Array.isArray(appState.items) ? appState.items : [];
+    const transactions = Array.isArray(appState.transactions) ? appState.transactions : [];
+
+    const normalizedCustomers = customers.map((c) => ({
+      code: c['کد مشتری'] || '',
+      name: c['نام مشتری'] || '',
+      phone: c['شماره تماس'] || '',
+      debt: ctxParseNum(c['مانده بدهی فعلی (تومان)'])
+    }));
+    const totalReceivables = normalizedCustomers.reduce((s, c) => s + Math.max(0, c.debt), 0);
+
+    const normalizedItems = items.map((it) => ({
+      code: it['کد کالا'] || '',
+      name: it['نام کالا / خدمات'] || '',
+      unit: it['واحد'] || 'عدد',
+      price: ctxParseNum(it['قیمت واحد (تومان)'])
+    }));
+
+    const recentTransactions = transactions.slice(-12).map((t) => ({
+      date: ctxToEnDigits(t['تاریخ'] || ''),
+      customer: t['نام مشتری'] || '',
+      type: t['نوع تراکنش'] || '',
+      amount: ctxParseNum(t['مبلغ (تومان)']),
+      note: String(t['توضیحات / شماره پیگیری'] || '').slice(0, 120)
+    }));
+
+    let upcomingReminders = [];
+    try {
+      if (typeof localStorage !== 'undefined') {
+        const raw = localStorage.getItem('ABAN_AI_REMINDERS');
+        const list = raw ? JSON.parse(raw) : [];
+        if (Array.isArray(list)) upcomingReminders = list.filter((r) => !r.done).slice(0, 8);
+      }
+    } catch (e) {}
+
+    const invoiceTx = transactions.filter((t) => String(t['نوع تراکنش'] || '').includes('فاکتور'));
+    const pendingDeliveries = invoiceTx.filter((t) => !String(t['توضیحات / شماره پیگیری'] || '').includes('تحویل شده')).length;
+
+    let lastUploadedFile = null;
+    if (extras && extras.lastUploadedFile) {
+      const f = extras.lastUploadedFile;
+      lastUploadedFile = {
+        fileName: f.fileName || '',
+        docType: f.docType || '',
+        rowCount: Number(f.rowCount) || 0,
+        totalAmount: ctxParseNum(f.totalAmount),
+        duplicateCount: Number(f.duplicateCount) || 0,
+        pendingFileImport: Boolean(f.pendingFileImport),
+        flags: Array.isArray(f.flags) ? f.flags.slice(0, 8) : [],
+        rows: Array.isArray(f.rows) ? f.rows.slice(0, 25) : [],
+        rawSnippet: f.rawSnippet ? String(f.rawSnippet).slice(0, 600) : ''
+      };
+    }
+
+    const activePendingAction = extras && extras.activePendingAction ? {
+      actionId: extras.activePendingAction.actionId || '',
+      intent: extras.activePendingAction.intent || '',
+      customerName: extras.activePendingAction.customerName || extras.activePendingAction.name || '',
+      amount: ctxParseNum(extras.activePendingAction.amount || extras.activePendingAction.totalAmount || extras.activePendingAction.newPrice || 0),
+      prevBalance: ctxParseNum(extras.activePendingAction.prevBalance || 0),
+      newBalance: ctxParseNum(extras.activePendingAction.newBalance || 0)
+    } : null;
+
+    const recentHistory = Array.isArray(extras?.recentHistory) ? extras.recentHistory.slice(-8) : [];
+
+    return {
+      activeTab: extras?.activeTab || getActiveTabName(),
+      customerCount: normalizedCustomers.length,
+      itemCount: normalizedItems.length,
+      transactionCount: transactions.length,
+      totalReceivables,
+      deliveriesSummary: {
+        totalInvoices: invoiceTx.length,
+        pendingDeliveries
+      },
+      customers: normalizedCustomers,
+      items: normalizedItems,
+      recentTransactions,
+      upcomingReminders,
+      lastUploadedFile,
+      activePendingAction,
+      recentHistory
+    };
+  }
+
+  function formatSnapshotForPrompt(snap) {
+    if (!snap) return '';
+    const lines = [
+      `[وضعیت زنده سایت آبان کلکتور]`,
+      `تب فعال: ${snap.activeTab} | مشتریان: ${snap.customerCount} | مطالبات کل: ${Number(snap.totalReceivables || 0).toLocaleString('fa-IR')} تومان | فاکتور در انتظار تحویل: ${snap.deliveriesSummary?.pendingDeliveries || 0}`,
+      `یادآوری‌های باز: ${(snap.upcomingReminders || []).length}`
+    ];
+    if (snap.lastUploadedFile) {
+      const f = snap.lastUploadedFile;
+      lines.push(`[آخرین فایل آپلودشده در چت — حتماً از این اطلاعات برای پاسخ به سوالات کاربر استفاده کن]: نام فایل=«${f.fileName}»، نوع=${f.docType}، تعداد ردیف=${f.rowCount}، جمع کل=${Number(f.totalAmount || 0).toLocaleString('fa-IR')} تومان، وضعیت=${f.pendingFileImport ? 'در انتظار تایید/ثبت' : 'ثبت‌شده'}`);
+      if (f.flags && f.flags.length) lines.push(`هشدارهای مغایرت فایل: ${f.flags.join(' | ')}`);
+      if (f.rows && f.rows.length) lines.push(`ردیف‌های فایل (JSON): ${JSON.stringify(f.rows)}`);
+    }
+    if (snap.activePendingAction) {
+      lines.push(`[کارت تایید فعال روی صفحه]: ${JSON.stringify(snap.activePendingAction)}`);
+    }
+    if (snap.recentTransactions && snap.recentTransactions.length) {
+      lines.push(`آخرین تراکنش‌ها: ${JSON.stringify(snap.recentTransactions.slice(-6))}`);
+    }
+    if (snap.recentHistory && snap.recentHistory.length) {
+      lines.push(`تاریخچه اخیر گفتگو: ${snap.recentHistory.map((h) => `${h.role === 'user' ? 'کاربر' : 'دستیار'}: ${String(h.text || '').slice(0, 140)}`).join(' || ')}`);
+    }
+    return lines.join('\n');
+  }
+
+  window.AbanContext = {
+    getActiveTabName,
+    getLiveSnapshot,
+    formatSnapshotForPrompt
+  };
+
   window.AbanBrain = {
     processInput,
     route,

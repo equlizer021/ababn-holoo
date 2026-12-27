@@ -356,6 +356,33 @@
                 action_id: { type: 'STRING', description: 'شناسه اختیاری عملیات' }
               }
             }
+          },
+          {
+            name: 'get_site_state',
+            description: 'دریافت وضعیت کامل و لحظه‌ای سایت (تب فعال، تعداد مشتریان، مطالبات، کارت تایید باز و خلاصه آخرین فایل آپلودشده).'
+          },
+          {
+            name: 'get_last_uploaded_file',
+            description: 'خواندن کامل ردیف‌ها، جمع کل، هشدارهای مغایرت و وضعیت ثبت آخرین فایل آپلودشده در چت (PDF/CSV/Excel/عکس).'
+          },
+          {
+            name: 'get_recent_transactions',
+            description: 'دریافت آخرین تراکنش‌های دفتر روزنامه (قابل فیلتر با نام مشتری).',
+            parameters: {
+              type: 'OBJECT',
+              properties: {
+                customer_name: { type: 'STRING', description: 'نام اختیاری مشتری' },
+                limit: { type: 'NUMBER', description: 'حداکثر تعداد ردیف (پیش‌فرض ۱۰)' }
+              }
+            }
+          },
+          {
+            name: 'list_catalog_items',
+            description: 'دریافت لیست کامل کالاهای نرخ‌نامه به همراه کد، واحد و قیمت فعلی.'
+          },
+          {
+            name: 'propose_import_pending_file',
+            description: 'پیشنهاد تایید و ثبت ردیف‌های غیرتکراری آخرین فایل آپلودشده در سایت و گوگل‌شیت.'
           }
         ]
       }
@@ -389,7 +416,7 @@
                 `تو «${assistantName}»، دستیار هوشمند، دقیق و خوش‌برخورد صوتی آبان کلکتور هستی.`,
                 'همیشه به فارسی روان، کوتاه، محاوره‌ای محترمانه و دقیق صحبت کن.',
                 'برای آمار مالی، مانده مشتری، بدهکاران و یادآوری‌ها حتماً از ابزارهای (tools) داده‌شده استفاده کن و هیچ عددی از خودت نساز.',
-                'تو دسترسی کامل به عملیات حسابداری (صفر کردن/تسویه بدهی، ثبت واریزی، صدور فاکتور، تغییر قیمت کالا، افزودن مشتری و حذف تراکنش) از طریق ابزارهای propose_* داری. هرگز نگو «مجوز ندارم» یا «دسترسی ندارم».',
+                'تو نظارت و دسترسی کامل روی کل سایت آبان کلکتور داری (همه تب‌ها، مشتریان، نرخ‌نامه، تراکنش‌ها، فایل‌های آپلودشده در چت و کارت‌های تایید). هرگز نگو «نمی‌بینم»، «فایل را نمی‌بینم»، «مجوز ندارم» یا «دسترسی ندارم» — برای بررسی فایل آپلودشده یا وضعیت سایت حتماً اول ابزارهای get_last_uploaded_file یا get_site_state را صدا بزن.',
                 'برای هر تغییر حساس در دیتابیس، ابتدا ابزار propose_* را صدا بزن تا کارت تایید با مقادیر قبل و بعد به کاربر نمایش داده شود، سپس خلاصه دقیق قبل و بعد را با صدا بخوان و بپرس «آیا تایید می‌کنید که در دیتابیس ذخیره شود؟».',
                 'فقط پس از شنیدن تایید صریح کاربر (مثل «تایید»، «باشه ذخیره کن»، «آره صفرش کن»)، ابزار confirm_pending_action را صدا بزن. اگر گفت «لغو» یا «بی‌خیال»، ابزار cancel_pending_action را صدا بزن.'
               ].join(' ')
@@ -668,7 +695,127 @@
       return res || { ok: false, error: 'هیچ عملیاتی برای لغو یافت نشد.' };
     }
 
+    // --- v15 FULL SITE AWARENESS & FILE INSPECTION TOOLS ---
+    if (name === 'get_site_state') {
+      const extras = cbs.getContextExtras ? cbs.getContextExtras() : {};
+      const snap = (typeof window !== 'undefined' && window.AbanContext && window.AbanContext.getLiveSnapshot)
+        ? window.AbanContext.getLiveSnapshot(appState, extras)
+        : {
+            activeTab: extras.activeTab || 'dashboard',
+            customerCount: customers.length,
+            itemCount: items.length,
+            transactionCount: transactions.length,
+            totalReceivables: customers.reduce((s, c) => s + Math.max(0, parseAmt(c['مانده بدهی فعلی (تومان)'])), 0),
+            lastUploadedFile: extras.lastUploadedFile || null,
+            activePendingAction: extras.activePendingAction || null
+          };
+      return {
+        ok: true,
+        activeTab: snap.activeTab,
+        customerCount: snap.customerCount,
+        itemCount: snap.itemCount,
+        transactionCount: snap.transactionCount,
+        totalReceivables: snap.totalReceivables,
+        hasActivePendingAction: Boolean(snap.activePendingAction),
+        lastUploadedFileMeta: snap.lastUploadedFile ? {
+          fileName: snap.lastUploadedFile.fileName,
+          docType: snap.lastUploadedFile.docType,
+          rowCount: snap.lastUploadedFile.rowCount,
+          totalAmount: snap.lastUploadedFile.totalAmount,
+          pendingFileImport: snap.lastUploadedFile.pendingFileImport
+        } : null
+      };
+    }
+
+    if (name === 'get_last_uploaded_file') {
+      const extras = cbs.getContextExtras ? cbs.getContextExtras() : {};
+      const f = extras.lastUploadedFile || null;
+      if (!f) return { ok: false, error: 'هنوز هیچ فایلی در این گفتگو آپلود نشده است.' };
+      return {
+        ok: true,
+        fileName: f.fileName,
+        docType: f.docType,
+        rowCount: f.rowCount,
+        totalAmount: f.totalAmount,
+        duplicateCount: f.duplicateCount || 0,
+        pendingFileImport: Boolean(f.pendingFileImport),
+        flags: Array.isArray(f.flags) ? f.flags : [],
+        rows: Array.isArray(f.rows) ? f.rows.slice(0, 25) : []
+      };
+    }
+
+    if (name === 'get_recent_transactions') {
+      const limit = Math.max(1, Math.min(30, Number(args.limit) || 10));
+      const q = normalizeFa(args.customer_name || '');
+      const filtered = q
+        ? transactions.filter((t) => normalizeFa(t['نام مشتری'] || '').includes(q))
+        : transactions;
+      const rows = filtered.slice(-limit).reverse().map((t) => ({
+        date: toEnglishDigits(t['تاریخ'] || ''),
+        customer: t['نام مشتری'] || '',
+        type: t['نوع تراکنش'] || '',
+        amountToman: parseAmt(t['مبلغ (تومان)']),
+        note: String(t['توضیحات / شماره پیگیری'] || '').slice(0, 120)
+      }));
+      return { ok: true, count: rows.length, transactions: rows };
+    }
+
+    if (name === 'list_catalog_items') {
+      const list = items.map((it) => ({
+        code: it['کد کالا'] || '',
+        name: it['نام کالا / خدمات'] || '',
+        unit: it['واحد'] || 'عدد',
+        priceToman: parseAmt(it['قیمت واحد (تومان)'])
+      }));
+      return { ok: true, count: list.length, items: list };
+    }
+
+    if (name === 'propose_import_pending_file') {
+      const extras = cbs.getContextExtras ? cbs.getContextExtras() : {};
+      const f = extras.lastUploadedFile || null;
+      if (!f || !Array.isArray(f.rows) || !f.rows.length) {
+        return { ok: false, error: 'فایل آماده‌ای برای ثبت وجود ندارد.' };
+      }
+      const importable = f.rows.filter((r) => !r.isDuplicate && parseAmt(r.amount) > 0);
+      const proposal = {
+        intent: 'import_file',
+        fileName: f.fileName,
+        rows: importable,
+        rowCount: importable.length,
+        totalAmount: importable.reduce((s, r) => s + parseAmt(r.amount), 0),
+        date: today
+      };
+      const staged = cbs.onProposeAction ? cbs.onProposeAction(proposal) : { actionId: 'pending-file' };
+      return {
+        ok: true,
+        status: 'pending_confirmation',
+        action_id: staged?.actionId || '',
+        fileName: f.fileName,
+        importableCount: importable.length,
+        totalAmountToman: proposal.totalAmount,
+        message: `پیشنهاد ثبت ${importable.length} ردیف از فایل «${f.fileName}» آماده تایید است.`
+      };
+    }
+
     return { ok: false, error: `ابزار ناشناخته: ${name}` };
+  }
+
+
+  function pushContextUpdate(summaryText) {
+    if (!session.ws || session.ws.readyState !== 1 || !session.setupDone) return false;
+    const clean = String(summaryText || '').trim();
+    if (!clean) return false;
+    try {
+      session.ws.send(JSON.stringify({
+        clientContent: {
+          turns: [{ role: 'user', parts: [{ text: clean }] }],
+          turnComplete: false
+        }
+      }));
+      return true;
+    } catch (e) {
+      return false;
+    }
   }
 
   function sendAudioStreamEnd() {
@@ -1077,6 +1224,7 @@
     startLiveSession,
     stopLiveSession,
     isActive,
+    pushContextUpdate,
     getDebugStatus,
     // Exposed for deterministic Node multi-pass testing
     _handleServerMessage: handleServerMessage,
