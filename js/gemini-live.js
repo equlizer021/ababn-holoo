@@ -260,6 +260,102 @@
               properties: { tab: { type: 'STRING', description: 'نام تب مقصد' } },
               required: ['tab']
             }
+          },
+          {
+            name: 'propose_settle_customer_debt',
+            description: 'پیشنهاد صفر کردن / تسویه کامل بدهی فعلی یک مشتری (نیازمند تایید قبل از ذخیره در دیتابیس).',
+            parameters: {
+              type: 'OBJECT',
+              properties: {
+                customer_name: { type: 'STRING', description: 'نام یا بخشی از نام مشتری' },
+                reason: { type: 'STRING', description: 'توضیح اختیاری تسویه' }
+              },
+              required: ['customer_name']
+            }
+          },
+          {
+            name: 'propose_record_payment',
+            description: 'پیشنهاد ثبت واریزی/دریافت وجه برای یک مشتری (نیازمند تایید قبل از ذخیره).',
+            parameters: {
+              type: 'OBJECT',
+              properties: {
+                customer_name: { type: 'STRING', description: 'نام مشتری' },
+                amount: { type: 'NUMBER', description: 'مبلغ به تومان' },
+                date: { type: 'STRING', description: 'تاریخ شمسی اختیاری' },
+                note: { type: 'STRING', description: 'توضیح یا شماره پیگیری' }
+              },
+              required: ['customer_name', 'amount']
+            }
+          },
+          {
+            name: 'propose_create_invoice',
+            description: 'پیشنهاد صدور فاکتور فروش جدید (نیازمند تایید قبل از ذخیره).',
+            parameters: {
+              type: 'OBJECT',
+              properties: {
+                customer_name: { type: 'STRING', description: 'نام مشتری' },
+                items: { type: 'STRING', description: 'شرح اقلام فاکتور یا JSON آرایه اقلام' },
+                date: { type: 'STRING', description: 'تاریخ شمسی اختیاری' },
+                note: { type: 'STRING', description: 'توضیحات اختیاری' }
+              },
+              required: ['customer_name', 'items']
+            }
+          },
+          {
+            name: 'propose_update_item_price',
+            description: 'پیشنهاد تغییر قیمت واحد یک کالا در نرخ‌نامه (نیازمند تایید قبل از ذخیره).',
+            parameters: {
+              type: 'OBJECT',
+              properties: {
+                item_query: { type: 'STRING', description: 'نام یا کد کالا' },
+                new_unit_price: { type: 'NUMBER', description: 'قیمت واحد جدید به تومان' }
+              },
+              required: ['item_query', 'new_unit_price']
+            }
+          },
+          {
+            name: 'propose_add_customer',
+            description: 'پیشنهاد افزودن مشتری جدید به دفتر کل (نیازمند تایید قبل از ذخیره).',
+            parameters: {
+              type: 'OBJECT',
+              properties: {
+                name: { type: 'STRING', description: 'نام مشتری یا فروشگاه' },
+                phone: { type: 'STRING', description: 'شماره تماس اختیاری' },
+                opening_balance: { type: 'NUMBER', description: 'مانده بدهی اولیه اختیاری به تومان' }
+              },
+              required: ['name']
+            }
+          },
+          {
+            name: 'propose_delete_transaction',
+            description: 'پیشنهاد حذف یک ردیف تراکنش از دفتر روزنامه (نیازمند تایید قبل از حذف).',
+            parameters: {
+              type: 'OBJECT',
+              properties: {
+                row_index_or_query: { type: 'STRING', description: 'شماره ردیف یا نام مشتری/توضیح تراکنش' }
+              },
+              required: ['row_index_or_query']
+            }
+          },
+          {
+            name: 'confirm_pending_action',
+            description: 'تایید و ذخیره نهایی آخرین عملیات در انتظار تایید پس از موافقت صریح کاربر.',
+            parameters: {
+              type: 'OBJECT',
+              properties: {
+                action_id: { type: 'STRING', description: 'شناسه اختیاری عملیات' }
+              }
+            }
+          },
+          {
+            name: 'cancel_pending_action',
+            description: 'لغو آخرین عملیات در انتظار تایید.',
+            parameters: {
+              type: 'OBJECT',
+              properties: {
+                action_id: { type: 'STRING', description: 'شناسه اختیاری عملیات' }
+              }
+            }
           }
         ]
       }
@@ -293,7 +389,9 @@
                 `تو «${assistantName}»، دستیار هوشمند، دقیق و خوش‌برخورد صوتی آبان کلکتور هستی.`,
                 'همیشه به فارسی روان، کوتاه، محاوره‌ای محترمانه و دقیق صحبت کن.',
                 'برای آمار مالی، مانده مشتری، بدهکاران و یادآوری‌ها حتماً از ابزارهای (tools) داده‌شده استفاده کن و هیچ عددی از خودت نساز.',
-                'هرگز بدون تایید صریح کاربر داخل فرم، فاکتور یا واریزی جدید ثبت نکن.'
+                'تو دسترسی کامل به عملیات حسابداری (صفر کردن/تسویه بدهی، ثبت واریزی، صدور فاکتور، تغییر قیمت کالا، افزودن مشتری و حذف تراکنش) از طریق ابزارهای propose_* داری. هرگز نگو «مجوز ندارم» یا «دسترسی ندارم».',
+                'برای هر تغییر حساس در دیتابیس، ابتدا ابزار propose_* را صدا بزن تا کارت تایید با مقادیر قبل و بعد به کاربر نمایش داده شود، سپس خلاصه دقیق قبل و بعد را با صدا بخوان و بپرس «آیا تایید می‌کنید که در دیتابیس ذخیره شود؟».',
+                'فقط پس از شنیدن تایید صریح کاربر (مثل «تایید»، «باشه ذخیره کن»، «آره صفرش کن»)، ابزار confirm_pending_action را صدا بزن. اگر گفت «لغو» یا «بی‌خیال»، ابزار cancel_pending_action را صدا بزن.'
               ].join(' ')
             }
           ]
@@ -369,6 +467,207 @@
       }
       return { ok: true, navigatedTo: tab };
     }
+    // --- v14 WRITE PROPOSAL & CONFIRMATION TOOLS ---
+    const cbs = (session && session.callbacks) ? session.callbacks : {};
+    const items = Array.isArray(appState.items) ? appState.items : [];
+    const today = (typeof AbanData !== 'undefined' && AbanData.getTodayJalali) ? AbanData.getTodayJalali() : 'امروز';
+
+    if (name === 'propose_settle_customer_debt') {
+      const q = normalizeFa(args.customer_name || args.customerName || '');
+      const found = q ? customers.find((c) => normalizeFa(c['نام مشتری'] || '').includes(q)) : null;
+      if (!found) return { ok: false, error: `مشتری «${args.customer_name || ''}» پیدا نشد.` };
+      const currentDebt = parseAmt(found['مانده بدهی فعلی (تومان)']);
+      if (currentDebt <= 0) {
+        return { ok: true, status: 'already_settled', message: `بدهی «${found['نام مشتری']}» همین الان صفر است.`, beforeBalance: currentDebt, afterBalance: 0 };
+      }
+      const proposal = {
+        intent: 'settle_debt',
+        customer: found,
+        customerName: found['نام مشتری'],
+        customerCode: found['کد مشتری'] || '',
+        amount: currentDebt,
+        prevBalance: currentDebt,
+        newBalance: 0,
+        date: today,
+        note: String(args.reason || '').trim() || 'تسویه کامل بدهی (صفر کردن مانده) توسط جارویس'
+      };
+      const staged = cbs.onProposeAction ? cbs.onProposeAction(proposal) : { actionId: 'pending-local' };
+      return {
+        ok: true,
+        status: 'pending_confirmation',
+        action_id: staged?.actionId || '',
+        customerName: found['نام مشتری'],
+        beforeBalanceToman: currentDebt,
+        afterBalanceToman: 0,
+        message: `پیشنهاد تسویه کامل بدهی «${found['نام مشتری']}» آماده است (مانده قبلی: ${currentDebt.toLocaleString('fa-IR')} تومان ← مانده جدید: ۰ تومان). از کاربر تایید صریح بگیر.`
+      };
+    }
+
+    if (name === 'propose_record_payment') {
+      const q = normalizeFa(args.customer_name || args.customerName || '');
+      const found = q ? customers.find((c) => normalizeFa(c['نام مشتری'] || '').includes(q)) : null;
+      if (!found) return { ok: false, error: `مشتری «${args.customer_name || ''}» پیدا نشد.` };
+      const amount = parseAmt(args.amount);
+      if (amount <= 0) return { ok: false, error: 'مبلغ واریزی باید بیشتر از صفر باشد.' };
+      const prevBalance = parseAmt(found['مانده بدهی فعلی (تومان)']);
+      const proposal = {
+        intent: 'payment',
+        customer: found,
+        customerName: found['نام مشتری'],
+        amount,
+        prevBalance,
+        newBalance: prevBalance - amount,
+        date: String(args.date || '').trim() || today,
+        note: String(args.note || '').trim() || 'واریزی ثبت‌شده توسط جارویس'
+      };
+      const staged = cbs.onProposeAction ? cbs.onProposeAction(proposal) : { actionId: 'pending-local' };
+      return {
+        ok: true,
+        status: 'pending_confirmation',
+        action_id: staged?.actionId || '',
+        customerName: found['نام مشتری'],
+        amountToman: amount,
+        beforeBalanceToman: prevBalance,
+        afterBalanceToman: prevBalance - amount,
+        message: `پیشنهاد ثبت واریزی ${amount.toLocaleString('fa-IR')} تومان برای «${found['نام مشتری']}» آماده است. از کاربر تایید بگیر.`
+      };
+    }
+
+    if (name === 'propose_create_invoice') {
+      const q = normalizeFa(args.customer_name || args.customerName || '');
+      const found = q ? customers.find((c) => normalizeFa(c['نام مشتری'] || '').includes(q)) : null;
+      if (!found) return { ok: false, error: `مشتری «${args.customer_name || ''}» پیدا نشد.` };
+      let parsedItems = [];
+      if (Array.isArray(args.items)) {
+        parsedItems = args.items;
+      } else if (typeof args.items === 'string') {
+        try {
+          const maybe = JSON.parse(args.items);
+          if (Array.isArray(maybe)) parsedItems = maybe;
+        } catch (e) {}
+      }
+      const totalAmount = parsedItems.reduce((s, it) => s + parseAmt(it.total || (parseAmt(it.qty) * parseAmt(it.unit_price || it.unitPrice))), 0);
+      const prevBalance = parseAmt(found['مانده بدهی فعلی (تومان)']);
+      const proposal = {
+        intent: 'invoice',
+        customer: found,
+        customerName: found['نام مشتری'],
+        lines: parsedItems,
+        totalAmount,
+        prevBalance,
+        newBalance: prevBalance + totalAmount,
+        date: String(args.date || '').trim() || today,
+        invoiceNumber: String(appState.invoice?.invoiceNumber || '1105'),
+        description: String(args.note || (typeof args.items === 'string' ? args.items : 'فاکتور فروش توسط جارویس'))
+      };
+      const staged = cbs.onProposeAction ? cbs.onProposeAction(proposal) : { actionId: 'pending-local' };
+      return {
+        ok: true,
+        status: 'pending_confirmation',
+        action_id: staged?.actionId || '',
+        customerName: found['نام مشتری'],
+        totalAmountToman: totalAmount,
+        beforeBalanceToman: prevBalance,
+        afterBalanceToman: prevBalance + totalAmount,
+        message: `پیش‌نمایش فاکتور «${found['نام مشتری']}» آماده تایید است.`
+      };
+    }
+
+    if (name === 'propose_update_item_price') {
+      const q = normalizeFa(args.item_query || args.itemName || '');
+      const found = q ? items.find((it) => normalizeFa(it['نام کالا / خدمات'] || '').includes(q) || normalizeFa(it['کد کالا'] || '') === q) : null;
+      if (!found) return { ok: false, error: `کالای «${args.item_query || ''}» پیدا نشد.` };
+      const newPrice = parseAmt(args.new_unit_price);
+      if (newPrice <= 0) return { ok: false, error: 'قیمت جدید باید بیشتر از صفر باشد.' };
+      const oldPrice = parseAmt(found['قیمت واحد (تومان)']);
+      const proposal = {
+        intent: 'update_price',
+        item: found,
+        oldPrice,
+        newPrice,
+        date: today
+      };
+      const staged = cbs.onProposeAction ? cbs.onProposeAction(proposal) : { actionId: 'pending-local' };
+      return {
+        ok: true,
+        status: 'pending_confirmation',
+        action_id: staged?.actionId || '',
+        itemName: found['نام کالا / خدمات'],
+        beforePriceToman: oldPrice,
+        afterPriceToman: newPrice,
+        message: `پیشنهاد تغییر قیمت «${found['نام کالا / خدمات']}» از ${oldPrice.toLocaleString('fa-IR')} به ${newPrice.toLocaleString('fa-IR')} تومان آماده تایید است.`
+      };
+    }
+
+    if (name === 'propose_add_customer') {
+      const custName = String(args.name || '').trim();
+      if (!custName) return { ok: false, error: 'نام مشتری الزامی است.' };
+      const proposal = {
+        intent: 'add_customer',
+        name: custName,
+        phone: toEnglishDigits(args.phone || '').trim(),
+        initialBalance: Math.max(0, parseAmt(args.opening_balance)),
+        date: today
+      };
+      const staged = cbs.onProposeAction ? cbs.onProposeAction(proposal) : { actionId: 'pending-local' };
+      return {
+        ok: true,
+        status: 'pending_confirmation',
+        action_id: staged?.actionId || '',
+        name: custName,
+        openingBalanceToman: proposal.initialBalance,
+        message: `پیشنهاد افزودن مشتری «${custName}» آماده تایید است.`
+      };
+    }
+
+    if (name === 'propose_delete_transaction') {
+      const rawQ = String(args.row_index_or_query || '').trim();
+      if (!rawQ) return { ok: false, error: 'شماره ردیف یا شرح تراکنش لازم است.' };
+      let txIndex = -1;
+      const numMatch = toEnglishDigits(rawQ).match(/^#?(\d+)$/);
+      if (numMatch) {
+        const idx = Number(numMatch[1]);
+        if (idx >= 0 && idx < transactions.length) txIndex = idx;
+      }
+      if (txIndex === -1) {
+        const nq = normalizeFa(rawQ);
+        txIndex = transactions.findIndex((t) =>
+          normalizeFa(t['نام مشتری'] || '').includes(nq) ||
+          normalizeFa(t['توضیحات / شماره پیگیری'] || '').includes(nq)
+        );
+      }
+      if (txIndex === -1) return { ok: false, error: `تراکنش «${rawQ}» پیدا نشد.` };
+      const tx = transactions[txIndex];
+      const proposal = {
+        intent: 'delete_transaction',
+        txIndex,
+        transaction: tx,
+        date: today
+      };
+      const staged = cbs.onProposeAction ? cbs.onProposeAction(proposal) : { actionId: 'pending-local' };
+      return {
+        ok: true,
+        status: 'pending_confirmation',
+        action_id: staged?.actionId || '',
+        txIndex,
+        customerName: tx['نام مشتری'] || '—',
+        amountToman: parseAmt(tx['مبلغ (تومان)']),
+        message: `پیشنهاد حذف تراکنش #${txIndex} (${tx['نام مشتری'] || ''} - ${parseAmt(tx['مبلغ (تومان)']).toLocaleString('fa-IR')} تومان) آماده تایید است.`
+      };
+    }
+
+    if (name === 'confirm_pending_action') {
+      if (!cbs.onConfirmAction) return { ok: false, error: 'هندلر تایید در دسترس نیست.' };
+      const res = cbs.onConfirmAction(args.action_id || '');
+      return res || { ok: false, error: 'هیچ عملیاتی در انتظار تایید نیست.' };
+    }
+
+    if (name === 'cancel_pending_action') {
+      if (!cbs.onCancelAction) return { ok: false, error: 'هندلر لغو در دسترس نیست.' };
+      const res = cbs.onCancelAction(args.action_id || '');
+      return res || { ok: false, error: 'هیچ عملیاتی برای لغو یافت نشد.' };
+    }
+
     return { ok: false, error: `ابزار ناشناخته: ${name}` };
   }
 

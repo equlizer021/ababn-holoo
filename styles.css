@@ -3418,3 +3418,92 @@ input[type="number"],
     animation: none;
   }
 }
+
+
+/* ==========================================================================
+   v14.0 — Unified Smart File Hub & High-Contrast Action Confirmations
+   ========================================================================== */
+.ai-attach-btn {
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
+  border-radius: 12px;
+  background: rgba(31, 95, 122, 0.14);
+  border: 1px solid rgba(31, 95, 122, 0.42);
+  color: var(--color-primary, #1f5f7a);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: background 0.18s ease, border-color 0.18s ease;
+}
+
+.ai-attach-btn:hover {
+  background: rgba(31, 95, 122, 0.24);
+  border-color: var(--color-brass, #b08439);
+}
+
+.ai-drop-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 40;
+  background: rgba(15, 36, 48, 0.88);
+  border: 2px dashed var(--color-brass, #b08439);
+  border-radius: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  backdrop-filter: blur(4px);
+}
+
+.ai-drop-overlay.hidden {
+  display: none;
+}
+
+.ai-drop-overlay-inner {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  color: #f8fafc;
+  text-align: center;
+  padding: 24px;
+}
+
+.ai-file-card,
+.ai-confirm-card {
+  border: 1px solid rgba(176, 132, 57, 0.55);
+  background: rgba(16, 26, 36, 0.94);
+  border-radius: 14px;
+  overflow: hidden;
+  font-variant-numeric: tabular-nums;
+}
+
+.ai-confirm-card .ai-card-head {
+  background: rgba(176, 132, 57, 0.14);
+  border-bottom: 1px solid rgba(176, 132, 57, 0.35);
+}
+
+.ai-diff-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  background: rgba(31, 95, 122, 0.16);
+  border: 1px solid rgba(31, 95, 122, 0.32);
+  font-size: 0.84rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.ai-audit-flag {
+  font-size: 0.78rem;
+  color: #fde68a;
+  background: rgba(245, 158, 11, 0.12);
+  border: 1px solid rgba(245, 158, 11, 0.32);
+  border-radius: 8px;
+  padding: 5px 8px;
+}

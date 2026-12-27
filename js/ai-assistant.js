@@ -35,7 +35,9 @@
     vadMaxTimerId: null,
     vadSpeechDetected: false,
     vadLastSoundAt: 0,
-    pendingActions: new Map()
+    pendingActions: new Map(),
+    lastPendingActionId: null,
+    lastFileContext: null
   };
 
   function $(id) {
@@ -1953,6 +1955,7 @@
     if (cancelBtn) {
       cancelBtn.addEventListener('click', () => {
         aiState.pendingActions.delete(actionId);
+      if (aiState.lastPendingActionId === actionId) aiState.lastPendingActionId = null;
         const actionsBar = $(`ai-actions-${actionId}`);
         if (actionsBar) {
           actionsBar.innerHTML = `<span class="badge badge-rose">❌ عملیات توسط کاربر لغو شد (تغییری ثبت نگردید)</span>`;
@@ -2014,6 +2017,35 @@
           `فاکتور #${AbanData.toPersianDigits(plan.invoiceNumber)} به مبلغ ${AbanData.formatToman(plan.totalAmount)} ثبت شد`,
           'success'
         );
+      } else if (plan.intent === 'settle_debt') {
+        const res = await AbanAPI.recordTransaction(
+          {
+            customerCode: plan.customer['کد مشتری'],
+            type: 'دریافت وجه',
+            amount: plan.amount,
+            description: plan.note || 'تسویه کامل بدهی (صفر کردن مانده) توسط دستیار',
+            date: plan.date
+          },
+          appState
+        );
+        plan.customer['مانده بدهی فعلی (تومان)'] = 0;
+        plan.customer['تاریخ آخرین تراکنش'] = plan.date;
+        res.transaction._rowIndex = appState.transactions.length;
+        appState.transactions.push(res.transaction);
+        window.AbanApp.syncAfterExternalWrite({ mode: res.mode });
+        const syncNote = res.mode === 'demo' ? ' (ذخیره محلی؛ حالت آفلاین/نمایشی)' : ' و گوگل شیت';
+        window.AbanApp.showToast(`بدهی «${plan.customer['نام مشتری']}» صفر شد${syncNote}`, 'success');
+      } else if (plan.intent === 'delete_transaction') {
+        const idx = typeof plan.txIndex === 'number' ? plan.txIndex : -1;
+        if (idx >= 0 && idx < appState.transactions.length) {
+          appState.transactions.splice(idx, 1);
+          appState.transactions.forEach((t, i) => { t._rowIndex = i; });
+        }
+        if (typeof AbanAPI !== 'undefined' && typeof AbanAPI.saveDemoStorage === 'function') {
+          AbanAPI.saveDemoStorage(appState);
+        }
+        window.AbanApp.syncAfterExternalWrite({ mode: 'demo' });
+        window.AbanApp.showToast('ردیف تراکنش از دفتر محلی حذف شد (در صورت اتصال به شیت، ردیف شیت را نیز بررسی کنید).', 'warning');
       } else if (plan.intent === 'payment') {
         const res = await AbanAPI.recordTransaction(
           {
@@ -2609,6 +2641,9 @@
           setConversationMode(true);
         }
       },
+      onProposeAction: (proposal) => stagePendingAction(proposal, 'jarvis-live'),
+      onConfirmAction: (actionId) => confirmLatestPendingAction(actionId),
+      onCancelAction: (actionId) => cancelLatestPendingAction(actionId),
       getAppState: () => (window.AbanApp && window.AbanApp.getState ? window.AbanApp.getState() : { customers: [], items: [], transactions: [] })
     });
     if (!res || !res.ok) {
@@ -2907,6 +2942,325 @@
     });
   }
 
+
+  // =========================================================================
+  // v14.0 — UNIFIED SMART FILE HUB & PRE-WRITE CONFIRMATION CARDS
+  // =========================================================================
+  function parseCsvStatement(rawText) {
+    const clean = String(rawText || '').replace(/^\uFEFF/, '').trim();
+    if (!clean) return [];
+    const lines = clean.split(/\r?\n/).filter((l) => l.trim().length > 0);
+    if (lines.length === 0) return [];
+    const delim = lines[0].includes('\t') ? '\t' : ',';
+
+    const splitRow = (line) => {
+      const cells = [];
+      let cur = '';
+      let inQuotes = false;
+      for (let i = 0; i < line.length; i += 1) {
+        const ch = line[i];
+        if (ch === '"') {
+          if (inQuotes && line[i + 1] === '"') { cur += '"'; i += 1; }
+          else inQuotes = !inQuotes;
+        } else if (ch === delim && !inQuotes) {
+          cells.push(cur.trim());
+          cur = '';
+        } else {
+          cur += ch;
+        }
+      }
+      cells.push(cur.trim());
+      return cells;
+    };
+
+    const headers = splitRow(lines[0]).map((h) => normalizeFa(h));
+    const idxOf = (keys) => headers.findIndex((h) => keys.some((k) => h.includes(k)));
+    const iDate = idxOf(['تاریخ', 'date']);
+    const iName = idxOf(['مشتری', 'نام', 'طرف حساب', 'واریزکننده', 'name', 'counterparty']);
+    const iAmt = idxOf(['مبلغ', 'amount', 'قیمت']);
+    const iDesc = idxOf(['شرح', 'توضیح', 'description', 'note']);
+    const iTrack = idxOf(['پیگیری', 'tracking', 'ref']);
+    const iType = idxOf(['نوع', 'type']);
+
+    const rows = [];
+    const startIdx = (iAmt >= 0 || iName >= 0 || iDate >= 0) ? 1 : 0;
+    for (let r = startIdx; r < lines.length; r += 1) {
+      const cols = splitRow(lines[r]);
+      if (cols.every((c) => !c)) continue;
+      const amtRaw = iAmt >= 0 ? cols[iAmt] : (cols[2] || cols[1] || '0');
+      const amount = Math.abs(AbanData.parseAmount(amtRaw));
+      const counterparty = iName >= 0 ? cols[iName] : (cols[1] || cols[0] || 'نامشخص');
+      const date = iDate >= 0 ? AbanData.toEnglishDigits(cols[iDate]) : AbanData.getTodayJalali();
+      const trackingId = iTrack >= 0 ? AbanData.toEnglishDigits(cols[iTrack]) : '';
+      const description = iDesc >= 0 ? cols[iDesc] : '';
+      const typeStr = iType >= 0 ? normalizeFa(cols[iType]) : '';
+      const type = (typeStr.includes('فاکتور') || typeStr.includes('بدهکار') || typeStr.includes('debit')) ? 'debit' : 'credit';
+      rows.push({ date, counterparty, amount, trackingId, description, type });
+    }
+    return rows;
+  }
+
+  function buildFileReviewSummary(fileName, docType, rows = [], existingTransactions = [], customers = []) {
+    const flags = [];
+    const existingKeys = new Set(
+      (existingTransactions || []).map((t) => `${normalizeFa(t['نام مشتری'] || '')}|${AbanData.parseAmount(t['مبلغ (تومان)'])}|${AbanData.toEnglishDigits(t['تاریخ'] || '')}`)
+    );
+    let totalAmount = 0;
+    let duplicateCount = 0;
+    const enriched = rows.map((r) => {
+      const amt = Math.max(0, AbanData.parseAmount(r.amount));
+      totalAmount += amt;
+      const matchCust = customers.find((c) => normalizeFa(c['نام مشتری'] || '').includes(normalizeFa(r.counterparty || '')) && normalizeFa(r.counterparty || '').length >= 2);
+      const dupKey = `${normalizeFa(matchCust ? matchCust['نام مشتری'] : (r.counterparty || ''))}|${amt}|${AbanData.toEnglishDigits(r.date || '')}`;
+      const isDuplicate = amt > 0 && existingKeys.has(dupKey);
+      if (isDuplicate) duplicateCount += 1;
+      if (amt === 0) flags.push(`مبلغ صفر در ردیف «${r.counterparty || '—'}»`);
+      if (!matchCust && r.counterparty && r.counterparty !== 'نامشخص') flags.push(`مشتری ناشناس: «${r.counterparty}»`);
+      return { ...r, amount: amt, matchedCustomer: matchCust ? matchCust['نام مشتری'] : '', isDuplicate };
+    });
+    if (duplicateCount > 0) flags.unshift(`${duplicateCount} ردیف مشابه/تکراری شناسایی شد`);
+    return {
+      fileName: String(fileName || 'file'),
+      docType: String(docType || 'statement'),
+      rowCount: enriched.length,
+      totalAmount,
+      duplicateCount,
+      flags: flags.slice(0, 8),
+      rows: enriched
+    };
+  }
+
+  function stagePendingAction(proposal, source = 'chat') {
+    const actionId = `act-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+    aiState.pendingActions.set(actionId, proposal);
+    aiState.lastPendingActionId = actionId;
+
+    const body = $('ai-chat-messages');
+    if (body) {
+      let badgeText = 'تایید عملیات حساس';
+      let diffHtml = '';
+      if (proposal.intent === 'settle_debt') {
+        badgeText = '🧹 تسویه کامل بدهی (صفر کردن)';
+        diffHtml = `<div class="ai-kv-row"><span>مشتری:</span><strong>${escapeHtml(proposal.customerName)}</strong></div>
+          <div class="ai-diff-row"><span>مانده قبلی: <strong>${AbanData.formatToman(proposal.prevBalance)}</strong></span><span>←</span><strong style="color:#6ee7b7;">۰ تومان</strong></div>`;
+      } else if (proposal.intent === 'payment') {
+        badgeText = '💵 ثبت واریزی جدید';
+        diffHtml = `<div class="ai-kv-row"><span>مشتری:</span><strong>${escapeHtml(proposal.customerName)}</strong></div>
+          <div class="ai-kv-row"><span>مبلغ واریزی:</span><strong>${AbanData.formatToman(proposal.amount)}</strong></div>
+          <div class="ai-diff-row"><span>${AbanData.formatToman(proposal.prevBalance)}</span><span>←</span><strong>${AbanData.formatToman(proposal.newBalance)}</strong></div>`;
+      } else if (proposal.intent === 'update_price') {
+        badgeText = '🏷️ تغییر قیمت نرخ‌نامه';
+        diffHtml = `<div class="ai-kv-row"><span>کالا:</span><strong>${escapeHtml(proposal.item?.['نام کالا / خدمات'] || '—')}</strong></div>
+          <div class="ai-diff-row"><span>${AbanData.formatToman(proposal.oldPrice)}</span><span>←</span><strong>${AbanData.formatToman(proposal.newPrice)}</strong></div>`;
+      } else if (proposal.intent === 'add_customer') {
+        badgeText = '👤 افزودن مشتری جدید';
+        diffHtml = `<div class="ai-kv-row"><span>نام:</span><strong>${escapeHtml(proposal.name)}</strong></div>
+          <div class="ai-kv-row"><span>بدهی اولیه:</span><strong>${AbanData.formatToman(proposal.initialBalance)}</strong></div>`;
+      } else if (proposal.intent === 'delete_transaction') {
+        badgeText = '🗑️ حذف تراکنش';
+        diffHtml = `<div class="ai-kv-row"><span>ردیف:</span><strong>#${proposal.txIndex} — ${escapeHtml(proposal.transaction?.['نام مشتری'] || '—')}</strong></div>
+          <div class="ai-kv-row"><span>مبلغ:</span><strong style="color:#fda4af;">${AbanData.formatToman(AbanData.parseAmount(proposal.transaction?.['مبلغ (تومان)']))}</strong></div>`;
+      } else if (proposal.intent === 'invoice') {
+        badgeText = '🧾 صدور فاکتور فروش';
+        diffHtml = `<div class="ai-kv-row"><span>مشتری:</span><strong>${escapeHtml(proposal.customerName)}</strong></div>
+          <div class="ai-kv-row"><span>مبلغ کل:</span><strong>${AbanData.formatToman(proposal.totalAmount)}</strong></div>
+          <div class="ai-diff-row"><span>${AbanData.formatToman(proposal.prevBalance)}</span><span>←</span><strong>${AbanData.formatToman(proposal.newBalance)}</strong></div>`;
+      }
+
+      const card = document.createElement('div');
+      card.className = 'ai-msg ai-msg-bot';
+      card.innerHTML = `
+        <div class="ai-confirm-card">
+          <div class="ai-card-head">
+            <span class="badge badge-brass">${badgeText}</span>
+            <span style="font-size:0.72rem; opacity:0.8;">${source === 'jarvis-live' ? 'Jarvis Live' : 'عمو حسابدار'}</span>
+          </div>
+          <div class="ai-card-body">
+            ${diffHtml}
+            <div style="font-size:0.75rem; color:var(--emerald);">✔ بررسی اولیه انجام شد — تا تایید نکنید هیچ تغییری ذخیره نمی‌شود.</div>
+          </div>
+          <div class="ai-card-actions" id="ai-actions-${actionId}">
+            <button type="button" class="btn btn-emerald btn-sm" data-confirm-act="${actionId}">✅ تایید و ذخیره در دیتابیس</button>
+            <button type="button" class="btn btn-danger-ghost btn-sm" data-cancel-act="${actionId}">✖️ لغو</button>
+          </div>
+        </div>
+      `;
+      card.querySelector('[data-confirm-act]')?.addEventListener('click', (e) => executeConfirmedAction(actionId, e.currentTarget));
+      card.querySelector('[data-cancel-act]')?.addEventListener('click', () => cancelLatestPendingAction(actionId));
+      body.appendChild(card);
+      scrollChatToBottom();
+    }
+    return { actionId, proposal };
+  }
+
+  function confirmLatestPendingAction(actionId) {
+    const id = actionId || aiState.lastPendingActionId;
+    if (!id || !aiState.pendingActions.has(id)) {
+      return { ok: false, error: 'هیچ عملیاتی در انتظار تایید نیست.' };
+    }
+    executeConfirmedAction(id, null);
+    return { ok: true, status: 'executing', action_id: id };
+  }
+
+  function cancelLatestPendingAction(actionId) {
+    const id = actionId || aiState.lastPendingActionId;
+    if (!id || !aiState.pendingActions.has(id)) {
+      return { ok: false, error: 'هیچ عملیاتی برای لغو یافت نشد.' };
+    }
+    aiState.pendingActions.delete(id);
+    if (aiState.lastPendingActionId === id) aiState.lastPendingActionId = null;
+    const bar = $(`ai-actions-${id}`);
+    if (bar) bar.innerHTML = '<span class="badge badge-amber">✖️ عملیات توسط کاربر لغو شد</span>';
+    return { ok: true, status: 'cancelled', action_id: id };
+  }
+
+  function renderFileReviewCard(summary) {
+    aiState.lastFileContext = summary;
+    const body = $('ai-chat-messages');
+    if (!body) return;
+    const card = document.createElement('div');
+    card.className = 'ai-msg ai-msg-bot';
+    const flagsHtml = summary.flags.length
+      ? summary.flags.map((f) => `<div class="ai-audit-flag">⚠️ ${escapeHtml(f)}</div>`).join('')
+      : '<div style="font-size:0.78rem; color:var(--emerald);">✔ مغایرتی در بررسی اولیه پیدا نشد.</div>';
+    const rowsHtml = summary.rows.slice(0, 6).map((r, i) => `
+      <label class="blubank-entry-row" style="display:flex;align-items:center;gap:8px;font-size:0.8rem;">
+        <input type="checkbox" data-frow="${i}" ${r.isDuplicate ? '' : 'checked'} />
+        <span style="flex:1;"><strong>${escapeHtml(r.matchedCustomer || r.counterparty)}</strong> — ${AbanData.formatToman(r.amount)} (${escapeHtml(r.date)})${r.isDuplicate ? ' <span style="color:#fcd34d;">[تکراری]</span>' : ''}</span>
+      </label>`).join('');
+    card.innerHTML = `
+      <div class="ai-file-card">
+        <div class="ai-card-head">
+          <span class="badge badge-cyan">📎 بررسی فایل: ${escapeHtml(summary.fileName)}</span>
+          <strong>${AbanData.toPersianDigits(summary.rowCount)} ردیف</strong>
+        </div>
+        <div class="ai-card-body">
+          <div class="ai-kv-row"><span>نوع سند:</span><strong>${escapeHtml(summary.docType)}</strong></div>
+          <div class="ai-kv-row"><span>جمع کل مبالغ:</span><strong>${AbanData.formatToman(summary.totalAmount)}</strong></div>
+          ${flagsHtml}
+          ${rowsHtml}
+        </div>
+        ${summary.rows.length ? `<div class="ai-card-actions">
+          <button type="button" class="btn btn-emerald btn-sm" data-import-file="1">✅ تایید و ثبت در سایت و گوگل‌شیت</button>
+        </div>` : ''}
+      </div>
+    `;
+    card.querySelector('[data-import-file]')?.addEventListener('click', async (ev) => {
+      const btn = ev.currentTarget;
+      btn.disabled = true;
+      const appState = window.AbanApp ? window.AbanApp.getState() : { customers: [], transactions: [] };
+      const checked = [...card.querySelectorAll('input[data-frow]:checked')];
+      let saved = 0;
+      for (const chk of checked) {
+        const r = summary.rows[Number(chk.getAttribute('data-frow'))];
+        if (!r || !r.amount) continue;
+        const cust = (appState.customers || []).find((c) => c['نام مشتری'] === (r.matchedCustomer || r.counterparty));
+        if (!cust) continue;
+        try {
+          const res = await AbanAPI.recordTransaction({
+            customerCode: cust['کد مشتری'],
+            type: r.type === 'debit' ? 'فاکتور فروش' : 'دریافت وجه',
+            amount: r.amount,
+            description: `وارد شده از ${summary.fileName}${r.trackingId ? ' | پیگیری: ' + r.trackingId : ''}`,
+            date: r.date || AbanData.getTodayJalali()
+          }, appState);
+          cust['مانده بدهی فعلی (تومان)'] = res.newBalance;
+          res.transaction._rowIndex = appState.transactions.length;
+          appState.transactions.push(res.transaction);
+          saved += 1;
+        } catch (err) {}
+      }
+      if (window.AbanApp) window.AbanApp.syncAfterExternalWrite({});
+      btn.textContent = `✅ ${AbanData.toPersianDigits(saved)} ردیف ثبت شد`;
+    });
+    body.appendChild(card);
+    scrollChatToBottom();
+  }
+
+  async function processUploadedChatFile(file) {
+    if (!file) return;
+    const appState = window.AbanApp ? window.AbanApp.getState() : { customers: [], transactions: [] };
+    const name = file.name || 'file';
+    const ext = (name.split('.').pop() || '').toLowerCase();
+    const loader = appendLoadingBubble(`📎 در حال بررسی «${name}»...`);
+    try {
+      let docType = 'سند';
+      let rows = [];
+      if (ext === 'csv' || ext === 'tsv') {
+        docType = 'صورت‌حساب CSV';
+        const txt = await file.text();
+        rows = parseCsvStatement(txt);
+      } else if (ext === 'xlsx' || ext === 'xls') {
+        docType = 'فایل Excel';
+        if (typeof window.XLSX === 'undefined') {
+          throw new Error('برای خواندن فایل Excel، لطفاً فایل را به صورت CSV ذخیره و پیوست کنید.');
+        }
+        const buf = await file.arrayBuffer();
+        const wb = window.XLSX.read(buf, { type: 'array' });
+        const csv = window.XLSX.utils.sheet_to_csv(wb.Sheets[wb.SheetNames[0]]);
+        rows = parseCsvStatement(csv);
+      } else if (ext === 'pdf' || /pdf/i.test(file.type || '')) {
+        docType = 'صورت‌حساب PDF';
+        if (typeof AbanPdfTools !== 'undefined') {
+          const rawText = await AbanPdfTools.extractTextFromPdfFile(file);
+          if (rawText && rawText.length > 20) rows = AbanPdfTools.parseBluBankText(rawText);
+          if (!rows.length) {
+            const buf = await file.arrayBuffer();
+            const bytes = new Uint8Array(buf);
+            let bin = '';
+            for (let i = 0; i < bytes.length; i += 1) bin += String.fromCharCode(bytes[i]);
+            rows = await AbanPdfTools.extractBluBankWithGemini(btoa(bin), 'application/pdf');
+          }
+        }
+      } else if (/^image\//i.test(file.type || '') || ['jpg', 'jpeg', 'png', 'webp'].includes(ext)) {
+        docType = 'تصویر فیش / چک';
+        if (typeof AbanPdfTools !== 'undefined') {
+          const dataUrl = await AbanPdfTools.compressImageDataUrl(file, 900, 0.65);
+          const scan = await AbanPdfTools.scanReceiptOrCheckWithGemini(dataUrl.split(',')[1] || '', 'image/jpeg');
+          rows = [{
+            date: scan.date || AbanData.getTodayJalali(),
+            counterparty: scan.sender || scan.bankName || 'فیش بانکی',
+            amount: scan.amount || 0,
+            trackingId: scan.trackingId || '',
+            description: scan.docType === 'check' ? `چک صیادی ${scan.dueDate || ''}` : 'فیش واریزی',
+            type: 'credit'
+          }];
+        }
+      } else {
+        throw new Error('فرمت فایل پشتیبانی نمی‌شود. لطفاً PDF، CSV، Excel یا عکس بفرستید.');
+      }
+      loader.remove();
+      const summary = buildFileReviewSummary(name, docType, rows, appState.transactions || [], appState.customers || []);
+      renderFileReviewCard(summary);
+    } catch (err) {
+      loader.remove();
+      appendBotStatusBubble(err.message || 'خطا در بررسی فایل پیوست.', true);
+    }
+  }
+
+  function bindV14FileHub() {
+    const attachBtn = $('ai-attach-btn');
+    const fileInput = $('ai-file-input');
+    const panel = $('ai-assistant-panel');
+    const overlay = $('ai-drop-overlay');
+    attachBtn?.addEventListener('click', () => fileInput?.click());
+    fileInput?.addEventListener('change', async (ev) => {
+      const f = ev.target.files && ev.target.files[0];
+      if (f) await processUploadedChatFile(f);
+      ev.target.value = '';
+    });
+    if (panel && overlay) {
+      panel.addEventListener('dragover', (e) => { e.preventDefault(); overlay.classList.remove('hidden'); });
+      panel.addEventListener('dragleave', (e) => { if (e.target === overlay || e.target === panel) overlay.classList.add('hidden'); });
+      panel.addEventListener('drop', async (e) => {
+        e.preventDefault();
+        overlay.classList.add('hidden');
+        const f = e.dataTransfer?.files?.[0];
+        if (f) await processUploadedChatFile(f);
+      });
+    }
+  }
+
   window.AbanAI = {
     matchInstantCommand,
     handleUserCommand,
@@ -2916,6 +3270,12 @@
     setOrbState,
     startOrbLoop,
     stopOrbLoop,
+    parseCsvStatement,
+    buildFileReviewSummary,
+    stagePendingAction,
+    confirmLatestPendingAction,
+    cancelLatestPendingAction,
+    getLastFileContext: () => aiState.lastFileContext,
     getStatus: () => ({
       isBusy: aiState.isBusy,
       isRecording: aiState.isRecording,
@@ -3059,5 +3419,6 @@
     initAssistantUI();
     bindOrbInteractions();
     bindV11PdfSuite();
+    bindV14FileHub();
   });
 })();
