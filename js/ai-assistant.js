@@ -20,6 +20,7 @@
     pendingActions: new Map(),
     lastPendingActionId: null,
     pendingInvoiceDraft: null,
+    pendingAttachment: null,
     recentHistory: []
   };
 
@@ -79,7 +80,7 @@
     `;
   }
 
-  function appendUserMessage(text, fromVoice = false) {
+  function appendUserMessage(text, fromVoice = false, attachmentName = '') {
     const box = $('ai-chat-messages');
     if (!box) return;
     const div = document.createElement('div');
@@ -90,8 +91,17 @@
            <path d="M19 10v2a7 7 0 0 1-14 0v-2"></path>
          </svg>`
       : '';
+    const attachBadge = attachmentName
+      ? `<div class="amo-msg-attach-badge">
+           <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+             <path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"></path>
+           </svg>
+           <span>${escapeHtml(attachmentName)}</span>
+         </div>`
+      : '';
     div.innerHTML = `
-      <div>${escapeHtml(text)}</div>
+      ${attachBadge}
+      <div>${escapeHtml(text || (attachmentName ? 'فایل برای بررسی ارسال شد' : ''))}</div>
       <div class="amo-msg-meta">
         <span class="amo-msg-time">${getNowTimeFa()}</span>
         ${micIcon}
@@ -126,7 +136,11 @@
       customerName: draft.customer ? draft.customer.name : 'مشتری گرامی',
       lines: (draft.items || []).map((it) => ({
         code: it.code || it.itemCode || '',
+        baseName: it.baseName || it.name || it.itemName || '',
         name: it.name || it.itemName || '',
+        variantLabel: it.variantLabel || '',
+        holeCount: Number(it.holeCount) || 0,
+        ratePerHole: Number(it.ratePerHole) || 0,
         qty: it.qty,
         unit: 'عدد',
         unitPrice: it.unitPrice,
@@ -646,11 +660,153 @@
     });
   }
 
+  // =========================================================================
+  // FILE ATTACHMENT HELPERS (IMAGE, PDF, TXT, CSV, EXCEL)
+  // =========================================================================
+  function formatFileSizeFa(bytes) {
+    const b = Number(bytes || 0);
+    if (b < 1024) return `${AbanData.toPersianDigits(b)} بایت`;
+    if (b < 1024 * 1024) return `${AbanData.toPersianDigits(Math.round(b / 1024))} کیلوبایت`;
+    return `${AbanData.toPersianDigits((b / (1024 * 1024)).toFixed(1))} مگابایت`;
+  }
+
+  function readFileAsTextSafe(file) {
+    return new Promise((resolve) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || ''));
+      reader.onerror = () => resolve('');
+      reader.readAsText(file, 'utf-8');
+    });
+  }
+
+  function readFileAsDataUrlSafe(file) {
+    return new Promise((resolve) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || ''));
+      reader.onerror = () => resolve('');
+      reader.readAsDataURL(file);
+    });
+  }
+
+  function clearPendingAttachment() {
+    aiState.pendingAttachment = null;
+    const inp = $('ai-file-input');
+    if (inp) inp.value = '';
+    $('ai-attachment-bar')?.classList.add('hidden');
+    $('ai-attach-btn')?.classList.remove('has-file');
+    updateInputSendVisibility();
+  }
+
+  async function handleFileSelected(file) {
+    if (!file) return;
+    const name = file.name || 'فایل';
+    const ext = name.split('.').pop().toLowerCase();
+    const mime = file.type || '';
+    const isImage = mime.startsWith('image/') || ['png', 'jpg', 'jpeg', 'webp', 'gif'].includes(ext);
+    const isPdf = mime === 'application/pdf' || ext === 'pdf';
+    const isText = mime.startsWith('text/') || ['txt', 'csv', 'tsv', 'json'].includes(ext);
+    const isExcel = ['xlsx', 'xls'].includes(ext);
+
+    let kind = 'text';
+    if (isImage) kind = 'image';
+    else if (isPdf) kind = 'pdf';
+    else if (isExcel) kind = 'excel';
+
+    const att = {
+      file,
+      name,
+      size: file.size || 0,
+      mimeType: mime || (isPdf ? 'application/pdf' : isImage ? 'image/jpeg' : 'text/plain'),
+      kind,
+      dataUrl: '',
+      base64Data: '',
+      textContent: ''
+    };
+
+    try {
+      if (isImage) {
+        let dataUrl = '';
+        if (window.AbanPdfTools && typeof AbanPdfTools.compressImageDataUrl === 'function') {
+          dataUrl = await AbanPdfTools.compressImageDataUrl(file, 1200, 0.82);
+        } else {
+          dataUrl = await readFileAsDataUrlSafe(file);
+        }
+        att.dataUrl = dataUrl;
+        const comma = dataUrl.indexOf(',');
+        att.base64Data = comma >= 0 ? dataUrl.slice(comma + 1) : '';
+        const m = dataUrl.match(/^data:([^;]+);base64,/);
+        if (m) att.mimeType = m[1];
+      } else if (isPdf) {
+        if (window.AbanPdfTools && typeof AbanPdfTools.extractTextFromPdfFile === 'function') {
+          att.textContent = await AbanPdfTools.extractTextFromPdfFile(file);
+        }
+        if (file.size <= 6 * 1024 * 1024) {
+          const dataUrl = await readFileAsDataUrlSafe(file);
+          const comma = dataUrl.indexOf(',');
+          att.base64Data = comma >= 0 ? dataUrl.slice(comma + 1) : '';
+        }
+      } else if (isText) {
+        att.textContent = await readFileAsTextSafe(file);
+      } else if (isExcel) {
+        // Best-effort UTF-8 readable extraction for simple spreadsheets/CSV-like sheets
+        const raw = await readFileAsTextSafe(file);
+        att.textContent = raw.replace(/[^\u0600-\u06FF\x20-\x7E\n\r\t,;|]/g, ' ').replace(/\s+/g, ' ').slice(0, 6000);
+      }
+    } catch (e) {}
+
+    aiState.pendingAttachment = att;
+    const nameEl = $('ai-attachment-name');
+    if (nameEl) nameEl.textContent = `${name} (${formatFileSizeFa(att.size)})`;
+    $('ai-attachment-bar')?.classList.remove('hidden');
+    $('ai-attach-btn')?.classList.add('has-file');
+    updateInputSendVisibility();
+    openChatSheet();
+  }
+
+  async function handleAttachmentSubmission(promptText, attachment) {
+    if (!attachment || aiState.isBusy) return;
+    openChatSheet();
+    appendUserMessage(promptText, false, attachment.name);
+    aiState.isBusy = true;
+    const statusMsg = appendBotMessage('در حال بررسی فایل پیوست...');
+
+    try {
+      const appState = window.AbanApp ? window.AbanApp.getState() : { customers: [], items: [], transactions: [] };
+      const mw = window.AbanInvoiceMiddleware;
+
+      // If text/CSV/PDF text directly represents an invoice order, try deterministic middleware first
+      const combinedText = `${promptText || ''} ${attachment.textContent || ''}`.trim();
+      if (mw && attachment.kind !== 'image' && combinedText && mw.isInvoiceCommand(combinedText)) {
+        const draft = await mw.parseInvoiceRequest(combinedText, appState);
+        if (draft.ok) {
+          if (statusMsg) statusMsg.remove();
+          renderPdfInvoicePreviewCard(draft, appState, combinedText);
+          return;
+        }
+      }
+
+      if (window.AbanAPI && typeof AbanAPI.analyzeAttachmentWithAI === 'function') {
+        const res = await AbanAPI.analyzeAttachmentWithAI({
+          prompt: promptText,
+          attachment,
+          context: { customers: appState.customers, items: appState.items }
+        });
+        if (statusMsg) statusMsg.textContent = res.reply_fa || 'فایل بررسی شد.';
+      } else if (statusMsg) {
+        statusMsg.textContent = `فایل «${attachment.name}» دریافت شد.`;
+      }
+    } catch (err) {
+      if (statusMsg) statusMsg.textContent = err?.message || 'خطا در بررسی فایل پیوست.';
+    } finally {
+      aiState.isBusy = false;
+    }
+  }
+
   function updateInputSendVisibility() {
     const inp = $('ai-text-input');
-    const hasText = Boolean(inp && inp.value.trim().length > 0);
-    $('ai-mic-btn')?.classList.toggle('hidden', hasText);
-    $('ai-send-btn')?.classList.toggle('hidden', !hasText);
+    const hasTextOrFile = Boolean((inp && inp.value.trim().length > 0) || aiState.pendingAttachment);
+    $('ai-mic-btn')?.classList.toggle('hidden', hasTextOrFile);
+    $('ai-send-btn')?.classList.toggle('hidden', !hasTextOrFile);
   }
 
   function initAmoAssistant() {
@@ -659,8 +815,18 @@
     // Central Bottom Nav Mic Button (Hold-to-Talk + Short Tap opens Chat)
     bindHoldToTalkButton($('ai-assistant-fab'), { openChatOnShortTap: true });
 
-    // In-Chat Mic Button (Hold-to-Talk)
+    // In-Chat Mic Button (Hold-to-Talk, right side of input bar)
     bindHoldToTalkButton($('ai-mic-btn'), { openChatOnShortTap: false });
+
+    // Attach File Button (Paperclip, left side of input bar)
+    $('ai-attach-btn')?.addEventListener('click', () => {
+      $('ai-file-input')?.click();
+    });
+    $('ai-file-input')?.addEventListener('change', (e) => {
+      const f = e.target?.files?.[0];
+      if (f) handleFileSelected(f);
+    });
+    $('ai-attachment-remove')?.addEventListener('click', clearPendingAttachment);
 
     $('ai-close-panel-btn')?.addEventListener('click', closeChatSheet);
     $('ai-text-input')?.addEventListener('input', updateInputSendVisibility);
@@ -669,8 +835,16 @@
       e.preventDefault();
       const inp = $('ai-text-input');
       const val = inp ? inp.value.trim() : '';
-      if (!val) return;
-      inp.value = '';
+      const att = aiState.pendingAttachment;
+      if (!val && !att) return;
+
+      if (inp) inp.value = '';
+      if (att) {
+        clearPendingAttachment();
+        handleAttachmentSubmission(val, att);
+        return;
+      }
+
       updateInputSendVisibility();
       handleUserCommand(val, { fromVoice: false });
     });

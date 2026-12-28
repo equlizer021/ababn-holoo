@@ -21,8 +21,12 @@
       invoiceNumber: '1105',
       selectedCustomerCode: '',
       lines: [],
-      note: ''
+      note: '',
+      openPickerProduct: '',
+      collectorSelectedVariantId: '',
+      collectorHoleCount: 10
     },
+    openCatalogVariantProduct: '',
     pendingModalInvoice: null
   };
 
@@ -153,6 +157,8 @@
     document.querySelectorAll('.nav-slot[data-view]').forEach((btn) => {
       btn.classList.toggle('active', btn.getAttribute('data-view') === next);
     });
+    const viewsHost = $('views-container');
+    if (viewsHost) viewsHost.scrollTop = 0;
     window.scrollTo({ top: 0, behavior: 'auto' });
   }
 
@@ -275,10 +281,10 @@
 
     // Today's sales (or latest active date in demo mode if today has 0)
     let targetDate = today;
-    let todayInvoices = invoiceTxs.filter((t) => AbanData.toEnglishDigits(t['تاریخ'] || '') === today);
+    let todayInvoices = invoiceTxs.filter((t) => AbanData.formatShortJalaliDate(t['تاریخ'] || '', false) === today);
     if (todayInvoices.length === 0 && state.mode === 'demo' && invoiceTxs.length > 0) {
-      targetDate = AbanData.toEnglishDigits(invoiceTxs[invoiceTxs.length - 1]['تاریخ'] || today);
-      todayInvoices = invoiceTxs.filter((t) => AbanData.toEnglishDigits(t['تاریخ'] || '') === targetDate);
+      targetDate = AbanData.formatShortJalaliDate(invoiceTxs[invoiceTxs.length - 1]['تاریخ'] || today, false);
+      todayInvoices = invoiceTxs.filter((t) => AbanData.formatShortJalaliDate(t['تاریخ'] || '', false) === targetDate);
     }
     const todaySales = todayInvoices.reduce((s, t) => s + AbanData.parseAmount(t['مبلغ (تومان)']), 0);
 
@@ -287,16 +293,16 @@
     const totalDebt = debtors.reduce((s, c) => s + AbanData.parseAmount(c['مانده بدهی فعلی (تومان)']), 0);
 
     // Monthly invoice count
-    let monthInvoices = invoiceTxs.filter((t) => AbanData.toEnglishDigits(t['تاریخ'] || '').startsWith(currentMonthPrefix));
+    let monthInvoices = invoiceTxs.filter((t) => AbanData.formatShortJalaliDate(t['تاریخ'] || '', false).startsWith(currentMonthPrefix));
     if (monthInvoices.length === 0 && state.mode === 'demo') {
       monthInvoices = invoiceTxs;
     }
 
-    if ($('kpi-today-sales')) $('kpi-today-sales').textContent = AbanData.formatToman(todaySales);
+    if ($('kpi-today-sales')) $('kpi-today-sales').textContent = AbanData.formatNumber(todaySales);
     if ($('kpi-today-sales-sub')) $('kpi-today-sales-sub').textContent = `${AbanData.toPersianDigits(todayInvoices.length)} فاکتور صادر شده`;
-    if ($('kpi-debtors-total')) $('kpi-debtors-total').textContent = AbanData.formatToman(totalDebt);
+    if ($('kpi-debtors-total')) $('kpi-debtors-total').textContent = AbanData.formatNumber(totalDebt);
     if ($('kpi-debtors-count')) $('kpi-debtors-count').textContent = `${AbanData.toPersianDigits(debtors.length)} مشتری بدهکار`;
-    if ($('kpi-invoices-count')) $('kpi-invoices-count').textContent = `${AbanData.toPersianDigits(monthInvoices.length)} فاکتور`;
+    if ($('kpi-invoices-count')) $('kpi-invoices-count').textContent = AbanData.toPersianDigits(monthInvoices.length);
 
     // Recent Invoices List
     const listEl = $('recent-invoices-list');
@@ -334,12 +340,15 @@
         const codeFa = AbanData.toPersianDigits(codeRaw);
         const badge = getInvoiceBadgeStatus(tx);
         const amt = AbanData.formatToman(tx['مبلغ (تومان)']);
-        const dateFa = AbanData.toPersianDigits(tx['تاریخ'] || '—');
+        const dateFa = AbanData.formatShortJalaliDate(tx['تاریخ'] || '', true);
         return `
           <div class="list-row-item" data-open-tx-pdf="${tx._rowIndex}">
             <div class="row-right">
-              <div class="row-primary-title">فاکتور ${escapeHtml(codeFa)} · ${escapeHtml(tx['نام مشتری'])}</div>
-              <span class="status-pill ${badge.cls}">${badge.text}</span>
+              <div class="inv-recent-meta">
+                <span class="inv-recent-code">فاکتور ${escapeHtml(codeFa)}</span>
+                <span class="status-pill ${badge.cls}">${badge.text}</span>
+              </div>
+              <div class="row-primary-title">${escapeHtml(tx['نام مشتری'] || 'مشتری')}</div>
             </div>
             <div class="row-left">
               <span class="amount-val">${amt}</span>
@@ -405,7 +414,7 @@
     const codeRaw = AbanData.extractInvoiceCode(tx, tx._rowIndex || 0).replace(/^#|^INV-/i, '');
     const invoicePayload = {
       invoiceNo: codeRaw,
-      date: tx['تاریخ'] || AbanData.getTodayJalali(),
+      date: AbanData.formatShortJalaliDate(tx['تاریخ'] || AbanData.getTodayJalali(), false),
       customerName: tx['نام مشتری'] || 'مشتری گرامی',
       lines: reconstructStructuredLinesFromTx(tx),
       totalAmount: AbanData.parseAmount(tx['مبلغ (تومان)']),
@@ -473,37 +482,226 @@
     });
   }
 
+  function addLineToInvoice({ itemCode, baseName, variantLabel = '', holeCount = 0, ratePerHole = 0, unitPrice }) {
+    const displayName = AbanData.formatItemDisplayName(baseName, variantLabel, holeCount);
+    const existing = state.invoice.lines.find(
+      (l) => l.itemName === displayName && l.unitPrice === unitPrice
+    );
+    if (existing) {
+      existing.qty += 1;
+    } else {
+      state.invoice.lines.push({
+        itemCode: itemCode || '',
+        baseName,
+        itemName: displayName,
+        variantLabel,
+        holeCount: Number(holeCount) || 0,
+        ratePerHole: Number(ratePerHole) || 0,
+        unit: 'عدد',
+        unitPrice: AbanData.parseAmount(unitPrice),
+        customPrice: Boolean(variantLabel || holeCount > 0),
+        qty: 1
+      });
+    }
+  }
+
   function renderInvoiceItemPicker() {
     const picker = $('invoice-item-picker');
     if (!picker) return;
+
     picker.innerHTML = state.items
-      .map(
-        (it) => `
-        <button type="button" class="picker-prod-btn" data-add-prod="${escapeHtml(it['کد کالا'])}">
-          <strong>+ ${escapeHtml(it['نام کالا / خدمات'])}</strong>
-          <span>${AbanData.formatToman(it['قیمت واحد (تومان)'])}</span>
-        </button>`
-      )
+      .map((it) => {
+        const name = it['نام کالا / خدمات'];
+        const code = it['کد کالا'];
+        const basePrice = AbanData.parseAmount(it['قیمت واحد (تومان)']);
+        const variants = AbanData.getVariantsForProduct(name);
+        const isCollector = AbanData.isCollectorProduct(name);
+        const isOpen = state.invoice.openPickerProduct === name;
+
+        let bodyHtml = '';
+        if (isOpen) {
+          if (isCollector) {
+            const activeVar =
+              variants.find((v) => v.id === state.invoice.collectorSelectedVariantId) ||
+              variants[0] ||
+              { id: 'base', label: '', price: basePrice };
+            if (!state.invoice.collectorSelectedVariantId && activeVar.id) {
+              state.invoice.collectorSelectedVariantId = activeVar.id;
+            }
+            const holes = Math.max(1, Number(state.invoice.collectorHoleCount) || 10);
+            const perHole = AbanData.parseAmount(activeVar.price) || basePrice;
+            const calcUnit = perHole * holes;
+            const presets = [2, 4, 6, 8, 10, 12];
+
+            bodyHtml = `
+              <div class="acc-prod-body">
+                <div class="acc-variants-list">
+                  ${variants.length > 0
+                    ? variants
+                        .map(
+                          (v) => `
+                        <button type="button" class="acc-variant-btn ${v.id === activeVar.id ? 'selected' : ''}" data-pick-col-var="${escapeHtml(v.id)}">
+                          <strong>${escapeHtml(v.label)}</strong>
+                          <span>${AbanData.formatToman(v.price)} / حفره</span>
+                        </button>`
+                        )
+                        .join('')
+                    : `<div class="catalog-variants-hint">سایزی ثبت نشده؛ از نرخ پایه استفاده می‌شود.</div>`
+                  }
+                </div>
+                <div class="collector-holes-box">
+                  <div class="collector-holes-top">
+                    <label for="picker-collector-holes">تعداد حفره کلکتور:</label>
+                    <input type="number" id="picker-collector-holes" class="collector-holes-input" min="1" max="50" value="${holes}" />
+                  </div>
+                  <div class="hole-preset-pills">
+                    ${presets
+                      .map(
+                        (p) => `
+                      <button type="button" class="hole-preset-btn ${p === holes ? 'active' : ''}" data-hole-preset="${p}">
+                        ${AbanData.toPersianDigits(p)} حفره
+                      </button>`
+                      )
+                      .join('')}
+                  </div>
+                  <div class="hole-preview-bar">
+                    <span>${AbanData.toPersianDigits(holes)} حفره × ${AbanData.formatNumber(perHole)}</span>
+                    <strong>${AbanData.formatToman(calcUnit)}</strong>
+                  </div>
+                  <button type="button" class="primary-accent-btn" style="width:100%;height:38px;" data-confirm-collector-add="${escapeHtml(code)}">
+                    + افزودن ${escapeHtml(AbanData.formatItemDisplayName(name, activeVar.label, holes))}
+                  </button>
+                </div>
+              </div>
+            `;
+          } else {
+            bodyHtml = `
+              <div class="acc-prod-body">
+                <div class="acc-variants-list">
+                  ${variants
+                    .map(
+                      (v) => `
+                    <button type="button" class="acc-variant-btn" data-add-var-prod="${escapeHtml(code)}" data-var-label="${escapeHtml(v.label)}" data-var-price="${v.price}">
+                      <strong>${escapeHtml(v.label)}</strong>
+                      <span>${AbanData.formatToman(v.price)}</span>
+                    </button>`
+                    )
+                    .join('')}
+                  <button type="button" class="acc-variant-btn" data-add-var-prod="${escapeHtml(code)}" data-var-label="" data-var-price="${basePrice}">
+                    <strong>نرخ پایه (${escapeHtml(name)})</strong>
+                    <span>${AbanData.formatToman(basePrice)}</span>
+                  </button>
+                </div>
+              </div>
+            `;
+          }
+        }
+
+        const subCaption = variants.length > 0
+          ? `${AbanData.toPersianDigits(variants.length)} سایز${isCollector ? ' · محاسبه بر اساس حفره' : ''}`
+          : AbanData.formatToman(basePrice);
+
+        return `
+          <div class="acc-prod-card ${isOpen ? 'open' : ''}">
+            <button type="button" class="acc-prod-head" data-toggle-picker-prod="${escapeHtml(name)}">
+              <div class="acc-prod-title-wrap">
+                <strong>${escapeHtml(name)}</strong>
+                <span>${subCaption}</span>
+              </div>
+              <svg class="acc-chevron" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="6 9 12 15 18 9"></polyline>
+              </svg>
+            </button>
+            ${bodyHtml}
+          </div>
+        `;
+      })
       .join('');
 
-    picker.querySelectorAll('[data-add-prod]').forEach((btn) => {
+    // Toggle product accordion
+    picker.querySelectorAll('[data-toggle-picker-prod]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        const code = btn.getAttribute('data-add-prod');
+        const prodName = btn.getAttribute('data-toggle-picker-prod');
+        state.invoice.openPickerProduct = state.invoice.openPickerProduct === prodName ? '' : prodName;
+        renderInvoiceItemPicker();
+      });
+    });
+
+    // Non-collector variant selection -> immediate add
+    picker.querySelectorAll('[data-add-var-prod]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const code = btn.getAttribute('data-add-var-prod');
+        const vLabel = btn.getAttribute('data-var-label') || '';
+        const vPrice = AbanData.parseAmount(btn.getAttribute('data-var-price'));
         const item = state.items.find((i) => i['کد کالا'] === code);
         if (!item) return;
-        const existing = state.invoice.lines.find((l) => l.itemName === item['نام کالا / خدمات']);
-        if (existing) {
-          existing.qty += 1;
-        } else {
-          state.invoice.lines.push({
-            itemCode: item['کد کالا'],
-            itemName: item['نام کالا / خدمات'],
-            unit: 'عدد',
-            unitPrice: AbanData.parseAmount(item['قیمت واحد (تومان)']),
-            qty: 1
-          });
-        }
+        addLineToInvoice({
+          itemCode: code,
+          baseName: item['نام کالا / خدمات'],
+          variantLabel: vLabel,
+          unitPrice: vPrice || AbanData.parseAmount(item['قیمت واحد (تومان)'])
+        });
         picker.classList.add('hidden');
+        state.invoice.openPickerProduct = '';
+        renderInvoiceBuilder();
+      });
+    });
+
+    // Collector variant selection
+    picker.querySelectorAll('[data-pick-col-var]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.invoice.collectorSelectedVariantId = btn.getAttribute('data-pick-col-var') || '';
+        renderInvoiceItemPicker();
+      });
+    });
+
+    // Collector hole presets
+    picker.querySelectorAll('[data-hole-preset]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.invoice.collectorHoleCount = Math.max(1, Number(btn.getAttribute('data-hole-preset')) || 10);
+        renderInvoiceItemPicker();
+      });
+    });
+
+    // Collector custom hole input
+    const holesInput = picker.querySelector('#picker-collector-holes');
+    holesInput?.addEventListener('input', (e) => {
+      const val = Math.max(1, Math.min(50, Number(AbanData.toEnglishDigits(e.target.value)) || 1));
+      state.invoice.collectorHoleCount = val;
+      const variants = AbanData.getVariantsForProduct('کلکتور');
+      const activeVar = variants.find((v) => v.id === state.invoice.collectorSelectedVariantId) || variants[0];
+      const baseItem = state.items.find((i) => i['نام کالا / خدمات'] === 'کلکتور');
+      const perHole = activeVar ? AbanData.parseAmount(activeVar.price) : AbanData.parseAmount(baseItem?.['قیمت واحد (تومان)']);
+      const previewBar = picker.querySelector('.hole-preview-bar');
+      if (previewBar) {
+        previewBar.innerHTML = `<span>${AbanData.toPersianDigits(val)} حفره × ${AbanData.formatNumber(perHole)}</span><strong>${AbanData.formatToman(perHole * val)}</strong>`;
+      }
+      const addBtn = picker.querySelector('[data-confirm-collector-add]');
+      if (addBtn) {
+        addBtn.textContent = `+ افزودن ${AbanData.formatItemDisplayName('کلکتور', activeVar?.label || '', val)}`;
+      }
+    });
+
+    // Collector confirm add button
+    picker.querySelectorAll('[data-confirm-collector-add]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const code = btn.getAttribute('data-confirm-collector-add');
+        const item = state.items.find((i) => i['کد کالا'] === code);
+        if (!item) return;
+        const variants = AbanData.getVariantsForProduct(item['نام کالا / خدمات']);
+        const activeVar = variants.find((v) => v.id === state.invoice.collectorSelectedVariantId) || variants[0];
+        const holes = Math.max(1, Number(state.invoice.collectorHoleCount) || 10);
+        const perHole = activeVar ? AbanData.parseAmount(activeVar.price) : AbanData.parseAmount(item['قیمت واحد (تومان)']);
+        addLineToInvoice({
+          itemCode: code,
+          baseName: item['نام کالا / خدمات'],
+          variantLabel: activeVar ? activeVar.label : '',
+          holeCount: holes,
+          ratePerHole: perHole,
+          unitPrice: perHole * holes
+        });
+        picker.classList.add('hidden');
+        state.invoice.openPickerProduct = '';
         renderInvoiceBuilder();
       });
     });
@@ -529,10 +727,11 @@
       selBox?.classList.add('hidden');
     }
 
-    // Sync live prices from state.items unless overridden
+    // Sync live prices from state.items unless variant/collector/custom price is active
     state.invoice.lines.forEach((ln) => {
+      if (ln.customPrice || ln.variantLabel || ln.holeCount > 0) return;
       const cat = state.items.find((i) => i['نام کالا / خدمات'] === ln.itemName || i['کد کالا'] === ln.itemCode);
-      if (cat && !ln.customPrice) {
+      if (cat) {
         ln.unitPrice = AbanData.parseAmount(cat['قیمت واحد (تومان)']);
       }
     });
@@ -559,11 +758,14 @@
       linesEl.innerHTML = state.invoice.lines
         .map((ln, idx) => {
           const rowTotal = ln.qty * ln.unitPrice;
+          const holeBreakdown = ln.holeCount > 0 && ln.ratePerHole > 0
+            ? ` (${AbanData.toPersianDigits(ln.holeCount)} حفره × ${AbanData.formatNumber(ln.ratePerHole)})`
+            : '';
           return `
             <div class="inv-line-row">
               <div class="inv-line-info">
                 <strong>${escapeHtml(ln.itemName)}</strong>
-                <span class="inv-line-unit-price">قیمت واحد: ${AbanData.formatToman(ln.unitPrice)}</span>
+                <span class="inv-line-unit-price">قیمت واحد: ${AbanData.formatToman(ln.unitPrice)}${holeBreakdown}</span>
               </div>
               <div class="inv-line-controls">
                 <div class="qty-stepper">
@@ -613,19 +815,46 @@
   }
 
   // =========================================================================
-  // OFFICIAL PDF PREVIEW & CONFIRM MODAL
+  // OFFICIAL PDF PREVIEW & CONFIRM MODAL (FIT-TO-WIDTH RESPONSIVE A4 SCALING)
   // =========================================================================
+  function fitPdfPreviewScale() {
+    const host = $('pdf-modal-paper-host');
+    if (!host) return;
+    const stage = host.querySelector('.pdf-scale-stage');
+    const inner = host.querySelector('.pdf-scale-inner');
+    if (!stage || !inner) return;
+
+    const A4_PX = 794;
+    const availW = Math.max(240, host.clientWidth - 16);
+    const scale = Math.min(1, availW / A4_PX);
+
+    inner.style.transform = `scale(${scale})`;
+    const naturalH = Math.max(inner.scrollHeight || 960, 700);
+    stage.style.width = `${Math.floor(A4_PX * scale)}px`;
+    stage.style.height = `${Math.ceil(naturalH * scale)}px`;
+  }
+
   function openOfficialPdfModal(invoicePayload) {
     state.pendingModalInvoice = invoicePayload;
     const host = $('pdf-modal-paper-host');
     if (host && window.AbanPdfTools) {
-      host.innerHTML = AbanPdfTools.buildInvoicePrintHtml(invoicePayload);
+      host.innerHTML = `
+        <div class="pdf-scale-stage">
+          <div class="pdf-scale-inner">
+            ${AbanPdfTools.buildInvoicePrintHtml(invoicePayload)}
+          </div>
+        </div>
+      `;
     }
     const confirmBtn = $('btn-confirm-and-print-pdf');
     if (confirmBtn) {
       confirmBtn.textContent = invoicePayload.alreadyRecorded ? 'چاپ / ذخیره PDF (A4)' : 'تایید، ثبت و صدور PDF';
     }
     openModal('pdf-preview-modal');
+    requestAnimationFrame(() => {
+      fitPdfPreviewScale();
+      setTimeout(fitPdfPreviewScale, 120);
+    });
   }
 
   async function handleConfirmAndPrintFromModal() {
@@ -761,7 +990,7 @@
             <div class="list-row-item" style="padding:10px 12px;">
               <div class="row-right">
                 <strong style="font-size:0.83rem;">${escapeHtml(t['نوع تراکنش'])}</strong>
-                <span class="row-date">${AbanData.toPersianDigits(t['تاریخ'] || '')}</span>
+                <span class="row-date">${AbanData.formatShortJalaliDate(t['تاریخ'] || '', true)}</span>
               </div>
               <span class="amount-val" style="font-size:0.85rem;">${AbanData.formatToman(t['مبلغ (تومان)'])}</span>
             </div>
@@ -771,7 +1000,7 @@
   }
 
   // =========================================================================
-  // VIEW 4: CATALOG / 6 OFFICIAL PRODUCTS RENDERER
+  // VIEW 4: CATALOG / 6 OFFICIAL PRODUCTS + VARIANTS / SIZES MANAGER
   // =========================================================================
   function renderCatalogView() {
     const grid = $('catalog-cards-grid');
@@ -785,34 +1014,161 @@
         const name = it['نام کالا / خدمات'];
         const code = it['کد کالا'];
         const price = AbanData.parseAmount(it['قیمت واحد (تومان)']);
+        const variants = AbanData.getVariantsForProduct(name);
+        const isCollector = AbanData.isCollectorProduct(name);
+        const isExpanded = state.openCatalogVariantProduct === name;
+
+        const variantsPanelHtml = isExpanded
+          ? `
+            <div class="catalog-variants-panel">
+              <div class="catalog-variants-hint">
+                ${isCollector
+                  ? 'نرخ هر سایز کلکتور به‌ازای هر ۱ حفره است (در صدور فاکتور در تعداد حفره ضرب می‌شود).'
+                  : 'سایزها و زیرمجموعه‌های این کالا برای انتخاب سریع در صدور فاکتور:'}
+              </div>
+              ${variants.length === 0
+                ? `<div class="catalog-variants-hint">هنوز سایزی ثبت نشده است.</div>`
+                : variants
+                    .map(
+                      (v) => `
+                    <div class="variant-row">
+                      <div class="variant-row-info">
+                        <strong>${escapeHtml(v.label)}</strong>
+                        <span>${AbanData.formatToman(v.price)}${isCollector ? ' / هر حفره' : ''}</span>
+                      </div>
+                      <div class="variant-row-actions">
+                        <button type="button" class="icon-mini-btn" data-edit-variant="${escapeHtml(v.id)}" data-var-prod="${escapeHtml(name)}" title="ویرایش سایز" aria-label="ویرایش سایز">
+                          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                            <path d="M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z"></path>
+                          </svg>
+                        </button>
+                        <button type="button" class="icon-mini-btn" data-del-variant="${escapeHtml(v.id)}" data-var-prod="${escapeHtml(name)}" title="حذف سایز" aria-label="حذف سایز">
+                          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                            <polyline points="3 6 5 6 21 6"></polyline>
+                            <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path>
+                            <path d="M10 11v6"></path>
+                            <path d="M14 11v6"></path>
+                          </svg>
+                        </button>
+                      </div>
+                    </div>`
+                    )
+                    .join('')}
+              <form class="variant-add-form" data-add-variant-form="${escapeHtml(name)}">
+                <input type="text" class="text-control" name="varLabel" placeholder="نام سایز (مثلاً ۱ اینچ)" required />
+                <input type="number" class="text-control" name="varPrice" placeholder="${isCollector ? 'نرخ هر حفره (تومان)' : 'قیمت (تومان)'}" min="1000" step="1000" required />
+                <button type="submit" class="variant-add-btn">+ افزودن</button>
+              </form>
+            </div>
+          `
+          : '';
+
         return `
           <div class="catalog-item-card">
-            <div class="catalog-item-right">
-              <div class="catalog-fitting-icon">${getProductSvgIcon(name)}</div>
-              <div>
-                <div class="catalog-item-title">${escapeHtml(name)}</div>
-                <div class="catalog-item-unit">واحد: عدد</div>
+            <div class="catalog-item-main-row">
+              <div class="catalog-item-right">
+                <div class="catalog-fitting-icon">${getProductSvgIcon(name)}</div>
+                <div>
+                  <div class="catalog-item-title">
+                    ${escapeHtml(name)}
+                    <span class="catalog-variants-badge">${AbanData.toPersianDigits(variants.length)} سایز</span>
+                  </div>
+                  <div class="catalog-item-unit">واحد: عدد</div>
+                </div>
+              </div>
+              <div class="catalog-item-left">
+                <span class="price-val">${AbanData.formatToman(price)}</span>
+                <button
+                  type="button"
+                  class="edit-rate-btn"
+                  data-toggle-variants="${escapeHtml(name)}"
+                  title="مدیریت سایزها و زیرمجموعه‌ها"
+                  aria-label="مدیریت سایزها و زیرمجموعه‌های ${escapeHtml(name)}"
+                >
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="transform: ${isExpanded ? 'rotate(180deg)' : 'none'}; transition: transform 150ms;">
+                    <polyline points="6 9 12 15 18 9"></polyline>
+                  </svg>
+                </button>
+                <button
+                  type="button"
+                  class="edit-rate-btn"
+                  data-edit-rate="${escapeHtml(code)}"
+                  title="ویرایش نرخ ${escapeHtml(name)}"
+                  aria-label="ویرایش نرخ ${escapeHtml(name)}"
+                >
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z"></path>
+                    <line x1="15" y1="5" x2="19" y2="9"></line>
+                  </svg>
+                </button>
               </div>
             </div>
-            <div class="catalog-item-left">
-              <span class="price-val">${AbanData.formatToman(price)}</span>
-              <button
-                type="button"
-                class="edit-rate-btn"
-                data-edit-rate="${escapeHtml(code)}"
-                title="ویرایش نرخ ${escapeHtml(name)}"
-                aria-label="ویرایش نرخ ${escapeHtml(name)}"
-              >
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
-                  <path d="M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z"></path>
-                  <line x1="15" y1="5" x2="19" y2="9"></line>
-                </svg>
-              </button>
-            </div>
+            ${variantsPanelHtml}
           </div>
         `;
       })
       .join('');
+
+    grid.querySelectorAll('[data-toggle-variants]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const prodName = btn.getAttribute('data-toggle-variants');
+        state.openCatalogVariantProduct = state.openCatalogVariantProduct === prodName ? '' : prodName;
+        renderCatalogView();
+      });
+    });
+
+    grid.querySelectorAll('[data-add-variant-form]').forEach((form) => {
+      form.addEventListener('submit', (e) => {
+        e.preventDefault();
+        const prodName = form.getAttribute('data-add-variant-form');
+        const label = form.elements.varLabel?.value?.trim() || '';
+        const price = AbanData.parseAmount(form.elements.varPrice?.value);
+        if (!label || price <= 0) {
+          showToast('نام سایز و مبلغ معتبر وارد کنید', 'error');
+          return;
+        }
+        AbanData.addProductVariant(prodName, { label, price });
+        showToast(`سایز «${label}» برای ${prodName} اضافه شد`, 'success');
+        renderCatalogView();
+        renderInvoiceItemPicker();
+      });
+    });
+
+    grid.querySelectorAll('[data-edit-variant]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const varId = btn.getAttribute('data-edit-variant');
+        const prodName = btn.getAttribute('data-var-prod');
+        const current = AbanData.getVariantsForProduct(prodName).find((v) => v.id === varId);
+        if (!current) return;
+        const newLabel = window.prompt('نام سایز / زیرمجموعه:', current.label);
+        if (newLabel === null) return;
+        const newPriceRaw = window.prompt(
+          AbanData.isCollectorProduct(prodName) ? 'نرخ هر حفره (تومان):' : 'قیمت واحد (تومان):',
+          String(current.price)
+        );
+        if (newPriceRaw === null) return;
+        const parsedPrice = AbanData.parseAmount(newPriceRaw);
+        if (!newLabel.trim() || parsedPrice <= 0) {
+          showToast('مقادیر نامعتبر است', 'error');
+          return;
+        }
+        AbanData.updateProductVariant(prodName, varId, { label: newLabel.trim(), price: parsedPrice });
+        showToast('سایز با موفقیت ویرایش شد', 'success');
+        renderCatalogView();
+        renderInvoiceItemPicker();
+      });
+    });
+
+    grid.querySelectorAll('[data-del-variant]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const varId = btn.getAttribute('data-del-variant');
+        const prodName = btn.getAttribute('data-var-prod');
+        AbanData.deleteProductVariant(prodName, varId);
+        showToast('سایز حذف شد', 'info');
+        renderCatalogView();
+        renderInvoiceItemPicker();
+      });
+    });
 
     grid.querySelectorAll('[data-edit-rate]').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -1106,6 +1462,10 @@
         if (e.target === bd) closeModal(bd.id);
       });
     });
+
+    window.addEventListener('resize', () => {
+      if (state.pendingModalInvoice) fitPdfPreviewScale();
+    });
   }
 
   // =========================================================================
@@ -1118,6 +1478,7 @@
     showToast,
     switchView,
     openOfficialPdfModal,
+    fitPdfPreviewScale,
     syncAfterExternalWrite({ mode, refreshInvoiceNumber = false } = {}) {
       if (mode) updateConnectionUI(mode);
       if (refreshInvoiceNumber) computeNextInvoiceNumber();
@@ -1131,7 +1492,12 @@
       if (Array.isArray(lines) && lines.length > 0) {
         state.invoice.lines = lines.map((l) => ({
           itemCode: l.code || l.itemCode || '',
+          baseName: l.baseName || l.name || l.itemName || '',
           itemName: l.name || l.itemName || '',
+          variantLabel: l.variantLabel || '',
+          holeCount: Number(l.holeCount) || 0,
+          ratePerHole: Number(l.ratePerHole) || 0,
+          customPrice: Boolean(l.variantLabel || l.holeCount > 0 || l.priceOverridden),
           unit: 'عدد',
           unitPrice: AbanData.parseAmount(l.unitPrice),
           qty: Math.max(1, Number(l.qty ?? l.totalQty ?? 1) || 1)

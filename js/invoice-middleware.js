@@ -873,16 +873,87 @@
         qtyStart = i - 1;
       }
 
-      // Look AFTER item for quantity if not found before: e.g. "کلکتور 5 عدد" or "کلکتور 5"
+      // Look AFTER item for optional variant/size and (for کلکتور) hole count:
+      // e.g. "کلکتور 1 اینچ 10 حفره" or "کلکتور 1 و 1/4 اینچ 8 حفره" or "بالاتنه 1 اینچ"
       let afterIdx = i + matchedLen;
+      let variantLabel = '';
+      let variantPrice = 0;
+      let holeCount = 0;
+      const isCollector = matchedTerm.canonical === 'کلکتور';
+
+      const productVariants =
+        typeof globalScope !== 'undefined' &&
+        globalScope.AbanData &&
+        typeof globalScope.AbanData.getVariantsForProduct === 'function'
+          ? globalScope.AbanData.getVariantsForProduct(matchedTerm.canonical)
+          : [];
+
+      // Try matching defined variants (longest phrase first) in a short window after the product
+      if (productVariants.length > 0) {
+        const sortedVariants = [...productVariants]
+          .map((v) => ({
+            raw: v,
+            normTokens: normalizeFa(v.label).split(' ').filter(Boolean)
+          }))
+          .filter((v) => v.normTokens.length > 0)
+          .sort((a, b) => b.normTokens.length - a.normTokens.length);
+
+        const maxScan = Math.min(tokens.length, afterIdx + 5);
+        for (let scan = afterIdx; scan < maxScan && !variantLabel; scan += 1) {
+          if (consumed[scan]) continue;
+          for (const sv of sortedVariants) {
+            if (scan + sv.normTokens.length > tokens.length) continue;
+            let allMatch = true;
+            for (let k = 0; k < sv.normTokens.length; k += 1) {
+              if (consumed[scan + k] || tokens[scan + k] !== sv.normTokens[k]) {
+                allMatch = false;
+                break;
+              }
+            }
+            if (allMatch) {
+              variantLabel = sv.raw.label;
+              variantPrice = parseAmount(sv.raw.price);
+              for (let k = 0; k < sv.normTokens.length; k += 1) consumed[scan + k] = true;
+              if (scan === afterIdx) afterIdx = scan + sv.normTokens.length;
+              break;
+            }
+          }
+        }
+      }
+
+      // For کلکتور, look for "<N> حفره" / "<N> شاخه" in a short window after product/variant
+      if (isCollector) {
+        const maxHoleScan = Math.min(tokens.length - 1, i + matchedLen + 7);
+        for (let scan = i + matchedLen; scan < maxHoleScan; scan += 1) {
+          if (consumed[scan] || consumed[scan + 1]) continue;
+          if (/^\d+$/.test(tokens[scan]) && /^(حفره|حفره‌ای|حفره ای|شاخه|خروجی)$/.test(tokens[scan + 1])) {
+            const hVal = Number(tokens[scan]);
+            if (hVal >= 1 && hVal <= 50) {
+              holeCount = hVal;
+              consumed[scan] = true;
+              consumed[scan + 1] = true;
+              if (scan === afterIdx) afterIdx = scan + 2;
+              break;
+            }
+          }
+        }
+      }
+
+      // Advance afterIdx past already-consumed tokens
+      while (afterIdx < tokens.length && consumed[afterIdx]) afterIdx += 1;
+
+      // Look AFTER item for quantity if not found before: e.g. "کلکتور 5 عدد" or "کلکتور 5"
+      // Guard: never treat a number followed by اینچ/حفره/سانت/و as quantity
       if (qty <= 0 && afterIdx < tokens.length && /^\d+$/.test(tokens[afterIdx]) && !consumed[afterIdx]) {
-        // Ensure it's not a price like "کلکتور فی 250000"
-        qty = Number(tokens[afterIdx]);
-        consumed[afterIdx] = true;
-        afterIdx += 1;
-        if (afterIdx < tokens.length && tokens[afterIdx] === 'عدد' && !consumed[afterIdx]) {
+        const nextTok = tokens[afterIdx + 1] || '';
+        if (!/^(اینچ|حفره|سانت|میلی|تومان|تومن)$/.test(nextTok)) {
+          qty = Number(tokens[afterIdx]);
           consumed[afterIdx] = true;
           afterIdx += 1;
+          if (afterIdx < tokens.length && tokens[afterIdx] === 'عدد' && !consumed[afterIdx]) {
+            consumed[afterIdx] = true;
+            afterIdx += 1;
+          }
         }
       }
 
@@ -910,6 +981,9 @@
         queryName: matchedTerm.canonical,
         matchedItem: liveItem,
         qty,
+        variantLabel,
+        variantPrice,
+        holeCount,
         unitPriceOverride,
         tokenStart: qtyStart
       });
@@ -1062,25 +1136,65 @@
 
       const catalogPrice = parseAmount(liveItem['قیمت واحد (تومان)']);
       const overridePrice = parseAmount(rl.unitPriceOverride ?? rl.unit_price_override ?? 0);
-      const unitPrice = overridePrice > 0 ? overridePrice : catalogPrice;
+      const isCollector = officialName.includes('کلکتور') && !officialName.includes('درپوش');
+      const variantLabel = String(rl.variantLabel || rl.variant || rl.size || '').trim();
+      const holeCount = isCollector ? Math.max(0, Number(rl.holeCount ?? rl.holes ?? 0) || 0) : 0;
+
+      // Resolve variant rate if defined in AbanData
+      let matchedVariantPrice = parseAmount(rl.variantPrice || 0);
+      const allVariants =
+        typeof globalScope !== 'undefined' &&
+        globalScope.AbanData &&
+        typeof globalScope.AbanData.getVariantsForProduct === 'function'
+          ? globalScope.AbanData.getVariantsForProduct(officialName)
+          : [];
+      if (!matchedVariantPrice && variantLabel && allVariants.length > 0) {
+        const vNorm = normalizeFa(variantLabel);
+        const foundVar = allVariants.find((v) => normalizeFa(v.label) === vNorm);
+        if (foundVar) matchedVariantPrice = parseAmount(foundVar.price);
+      }
+
+      let baseUnitPrice = catalogPrice;
+      let ratePerHole = 0;
+      if (isCollector && holeCount > 0) {
+        ratePerHole = matchedVariantPrice > 0
+          ? matchedVariantPrice
+          : (allVariants[0] ? parseAmount(allVariants[0].price) : catalogPrice);
+        baseUnitPrice = ratePerHole * holeCount;
+      } else if (matchedVariantPrice > 0) {
+        baseUnitPrice = matchedVariantPrice;
+      }
+
+      const unitPrice = overridePrice > 0 ? overridePrice : baseUnitPrice;
       if (unitPrice <= 0) {
         missingFields.push(`unitPrice:${officialName}`);
       }
+
+      const displayName =
+        typeof globalScope !== 'undefined' &&
+        globalScope.AbanData &&
+        typeof globalScope.AbanData.formatItemDisplayName === 'function'
+          ? globalScope.AbanData.formatItemDisplayName(officialName, variantLabel, holeCount)
+          : (variantLabel ? `${officialName} ${variantLabel}` : officialName);
 
       const lineTotal = qty > 0 && unitPrice > 0 ? qty * unitPrice : 0;
 
       computedItems.push({
         code: liveItem['کد کالا'] || '',
-        name: officialName,
+        name: displayName,
         itemCode: liveItem['کد کالا'] || '',
-        itemName: officialName,
+        itemName: displayName,
+        baseName: officialName,
+        variantLabel,
+        holeCount,
+        ratePerHole,
         unit: 'عدد',
         isPort: false,
         qty,
         totalQty: qty,
         unitPrice,
-        catalogPrice,
-        priceOverridden: overridePrice > 0 && overridePrice !== catalogPrice,
+        catalogPrice: baseUnitPrice,
+        priceOverridden: overridePrice > 0 && overridePrice !== baseUnitPrice,
         lineTotal,
         rowTotal: lineTotal,
         rawItem: liveItem

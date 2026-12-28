@@ -3,7 +3,7 @@
  * Caches ONLY static shell assets & TinyASR WASM/model files.
  * NEVER caches Google Sheets Apps Script API, Groq API, or Gemini API responses.
  */
-const STATIC_CACHE = 'aban-static-v17';
+const STATIC_CACHE = 'aban-static-v17.2';
 const TINYASR_CACHE = 'aban-tinyasr-v1';
 
 const STATIC_ASSETS = [
@@ -83,11 +83,30 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // 3. Stale-while-revalidate for static shell & Vazirmatn font
-  if (url.origin === self.location.origin || url.hostname.includes('fonts.g')) {
+  // 3. Network-first (with offline cache fallback) for same-origin app shell so updates apply immediately
+  if (url.origin === self.location.origin) {
     event.respondWith(
       caches.open(STATIC_CACHE).then(async (cache) => {
-        const cached = await cache.match(req, { ignoreSearch: url.origin === self.location.origin });
+        try {
+          const netRes = await fetch(req);
+          if (netRes && netRes.ok) {
+            cache.put(req, netRes.clone());
+          }
+          return netRes;
+        } catch (err) {
+          const cached = await cache.match(req, { ignoreSearch: true });
+          return cached || Response.error();
+        }
+      })
+    );
+    return;
+  }
+
+  // 4. Stale-while-revalidate for Vazirmatn fonts
+  if (url.hostname.includes('fonts.g')) {
+    event.respondWith(
+      caches.open(STATIC_CACHE).then(async (cache) => {
+        const cached = await cache.match(req);
         const fetchPromise = fetch(req)
           .then((netRes) => {
             if (netRes && netRes.ok) {

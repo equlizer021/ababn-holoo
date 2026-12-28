@@ -54,6 +54,52 @@ window.AbanData = (function () {
     }
   }
 
+  /**
+   * Formats raw dates (including ISO strings like 1405-10-07T20:34:16.000Z or 2026-12-28T...)
+   * into a clean short Jalali date like "۱۴۰۵/۱۰/۰۷" (or "1405/10/07" when persian=false).
+   */
+  function formatShortJalaliDate(rawVal, persian = true) {
+    const raw = toEnglishDigits(String(rawVal ?? '')).trim();
+    if (!raw || raw === '—' || raw === '-') return '—';
+
+    // 1. Direct Jalali date (with optional T... ISO timestamp or space time): 1405-10-07T20:34:16.000Z or 1405/10/7
+    const jalaliMatch = raw.match(/^(1[34]\d{2})[-/](\d{1,2})[-/](\d{1,2})/);
+    if (jalaliMatch) {
+      const y = jalaliMatch[1];
+      const m = jalaliMatch[2].padStart(2, '0');
+      const d = jalaliMatch[3].padStart(2, '0');
+      const formatted = `${y}/${m}/${d}`;
+      return persian ? toPersianDigits(formatted) : formatted;
+    }
+
+    // 2. Gregorian ISO date (e.g. 2026-12-28T20:34:16.000Z or 2026-12-28)
+    const gregMatch = raw.match(/^(19\d{2}|20\d{2})[-/](\d{1,2})[-/](\d{1,2})/);
+    if (gregMatch) {
+      const dt = new Date(raw);
+      if (!Number.isNaN(dt.getTime())) {
+        try {
+          const parts = new Intl.DateTimeFormat('fa-IR-u-nu-latn', {
+            timeZone: 'Asia/Tehran',
+            year: 'numeric',
+            month: '2-digit',
+            day: '2-digit'
+          }).formatToParts(dt);
+          const y = parts.find((p) => p.type === 'year')?.value || '1405';
+          const m = parts.find((p) => p.type === 'month')?.value || '01';
+          const d = parts.find((p) => p.type === 'day')?.value || '01';
+          const formatted = `${y}/${m.padStart(2, '0')}/${d.padStart(2, '0')}`;
+          return persian ? toPersianDigits(formatted) : formatted;
+        } catch (e) {
+          // fallback below
+        }
+      }
+    }
+
+    // 3. Fallback: strip ISO time tail if present
+    const stripped = raw.split('T')[0].replace(/-/g, '/').trim();
+    return persian ? toPersianDigits(stripped) : stripped;
+  }
+
   function getCurrentTimeHHMM() {
     try {
       const now = new Date();
@@ -282,16 +328,146 @@ window.AbanData = (function () {
   }
 
   // =========================================================================
-  // PRE-CONFIGURED OFFICIAL 6 ITEMS & REALISTIC DEMO DATASET (UNIT = عدد)
+  // PRE-CONFIGURED OFFICIAL 6 ITEMS, VARIANTS/SIZES & REALISTIC DEMO DATASET
   // =========================================================================
+  const VARIANTS_STORAGE_KEY = 'aban_product_variants_v1';
+
   const OFFICIAL_SIX_PRODUCTS = [
-    { code: 'P-101', name: 'کلکتور', defaultPrice: 4650000 },
-    { code: 'P-102', name: 'بالاتنه', defaultPrice: 780000 },
-    { code: 'P-103', name: 'مغزی', defaultPrice: 290000 },
-    { code: 'P-104', name: 'دنباله', defaultPrice: 340000 },
-    { code: 'P-105', name: 'تبدیل', defaultPrice: 195000 },
-    { code: 'P-106', name: 'درپوش کلکتور', defaultPrice: 520000 }
+    { code: 'P-101', name: 'کلکتور', defaultPrice: 4650000, isCollector: true },
+    { code: 'P-102', name: 'بالاتنه', defaultPrice: 780000, isCollector: false },
+    { code: 'P-103', name: 'مغزی', defaultPrice: 290000, isCollector: false },
+    { code: 'P-104', name: 'دنباله', defaultPrice: 340000, isCollector: false },
+    { code: 'P-105', name: 'تبدیل', defaultPrice: 195000, isCollector: false },
+    { code: 'P-106', name: 'درپوش کلکتور', defaultPrice: 520000, isCollector: false }
   ];
+
+  const DEFAULT_PRODUCT_VARIANTS = {
+    'کلکتور': [
+      { id: 'v-col-1', label: '۱ اینچ', price: 434000 },
+      { id: 'v-col-125', label: '۱ و ۱/۴ اینچ', price: 540000 }
+    ],
+    'بالاتنه': [
+      { id: 'v-bal-1', label: '۱ اینچ', price: 780000 },
+      { id: 'v-bal-125', label: '۱ و ۱/۴ اینچ', price: 920000 }
+    ],
+    'مغزی': [
+      { id: 'v-mag-12', label: '۱/۲ اینچ', price: 290000 },
+      { id: 'v-mag-34', label: '۳/۴ اینچ', price: 340000 }
+    ],
+    'دنباله': [
+      { id: 'v-don-12', label: '۱/۲ اینچ', price: 340000 },
+      { id: 'v-don-34', label: '۳/۴ اینچ', price: 410000 }
+    ],
+    'تبدیل': [
+      { id: 'v-tab-3412', label: '۳/۴ به ۱/۲ اینچ', price: 195000 },
+      { id: 'v-tab-134', label: '۱ به ۳/۴ اینچ', price: 245000 }
+    ],
+    'درپوش کلکتور': [
+      { id: 'v-cap-1', label: '۱ اینچ', price: 120000 },
+      { id: 'v-cap-125', label: '۱ و ۱/۴ اینچ', price: 165000 }
+    ]
+  };
+
+  function isCollectorProduct(name) {
+    const clean = String(name || '').trim();
+    return clean.includes('کلکتور') && !clean.includes('درپوش');
+  }
+
+  function cloneDefaultVariants() {
+    const out = {};
+    for (const key of Object.keys(DEFAULT_PRODUCT_VARIANTS)) {
+      out[key] = DEFAULT_PRODUCT_VARIANTS[key].map((v) => ({ ...v }));
+    }
+    return out;
+  }
+
+  function getProductVariantsMap() {
+    try {
+      const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(VARIANTS_STORAGE_KEY) : null;
+      if (!raw) return cloneDefaultVariants();
+      const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== 'object') return cloneDefaultVariants();
+      const merged = cloneDefaultVariants();
+      for (const p of OFFICIAL_SIX_PRODUCTS) {
+        if (Array.isArray(parsed[p.name])) {
+          merged[p.name] = parsed[p.name]
+            .map((v, i) => ({
+              id: String(v?.id || `v-${p.code}-${i + 1}`),
+              label: String(v?.label || '').trim(),
+              price: Math.max(0, parseAmount(v?.price))
+            }))
+            .filter((v) => v.label.length > 0);
+        }
+      }
+      return merged;
+    } catch (e) {
+      return cloneDefaultVariants();
+    }
+  }
+
+  function saveProductVariantsMap(map) {
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem(VARIANTS_STORAGE_KEY, JSON.stringify(map));
+      }
+    } catch (e) {}
+  }
+
+  function getVariantsForProduct(productName) {
+    const map = getProductVariantsMap();
+    const list = map[String(productName || '').trim()];
+    return Array.isArray(list) ? list : [];
+  }
+
+  function addProductVariant(productName, { label, price }) {
+    const key = String(productName || '').trim();
+    const cleanLabel = String(label || '').trim();
+    const cleanPrice = Math.max(0, parseAmount(price));
+    if (!key || !cleanLabel) return null;
+    const map = getProductVariantsMap();
+    if (!Array.isArray(map[key])) map[key] = [];
+    const newVar = {
+      id: `var_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      label: cleanLabel,
+      price: cleanPrice
+    };
+    map[key].push(newVar);
+    saveProductVariantsMap(map);
+    return newVar;
+  }
+
+  function updateProductVariant(productName, variantId, { label, price }) {
+    const key = String(productName || '').trim();
+    const map = getProductVariantsMap();
+    const list = Array.isArray(map[key]) ? map[key] : [];
+    const target = list.find((v) => v.id === variantId);
+    if (!target) return null;
+    if (label !== undefined && String(label).trim()) target.label = String(label).trim();
+    if (price !== undefined) target.price = Math.max(0, parseAmount(price));
+    saveProductVariantsMap(map);
+    return target;
+  }
+
+  function deleteProductVariant(productName, variantId) {
+    const key = String(productName || '').trim();
+    const map = getProductVariantsMap();
+    if (!Array.isArray(map[key])) return false;
+    const before = map[key].length;
+    map[key] = map[key].filter((v) => v.id !== variantId);
+    saveProductVariantsMap(map);
+    return map[key].length < before;
+  }
+
+  function formatItemDisplayName(baseName, variantLabel = '', holeCount = 0) {
+    const base = String(baseName || '').trim();
+    const vLabel = String(variantLabel || '').trim();
+    const holes = Math.max(0, Number(holeCount) || 0);
+    let out = vLabel ? `${base} ${vLabel}` : base;
+    if (holes > 0 && isCollectorProduct(base)) {
+      out = `${out} · ${toPersianDigits(holes)} حفره`;
+    }
+    return out;
+  }
 
   function getCoreDefaultItems() {
     return OFFICIAL_SIX_PRODUCTS.map((p) => ({
@@ -542,6 +718,7 @@ window.AbanData = (function () {
     formatNumber,
     formatToman,
     getTodayJalali,
+    formatShortJalaliDate,
     getNowJalaliTimestamp,
     isInvoiceTransaction,
     extractInvoiceCode,
@@ -551,6 +728,14 @@ window.AbanData = (function () {
     parseCleanDescriptionAndNotes,
     reconstructInvoiceLines,
     OFFICIAL_SIX_PRODUCTS,
+    isCollectorProduct,
+    getProductVariantsMap,
+    saveProductVariantsMap,
+    getVariantsForProduct,
+    addProductVariant,
+    updateProductVariant,
+    deleteProductVariant,
+    formatItemDisplayName,
     getCoreDefaultItems,
     getOfficialCatalogItems,
     getDemoDataset,

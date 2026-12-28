@@ -1308,6 +1308,107 @@ window.AbanAPI = (function () {
     throw lastErr || new Error('خطا در تولید صدای ابری جمینای.');
   }
 
+  /**
+   * Analyzes an attached file (image, PDF, CSV/TXT/Excel text) alongside the user's message
+   * using the user's existing Gemini or Groq API keys (with graceful local fallback).
+   */
+  async function analyzeAttachmentWithAI({ prompt = '', attachment = null, context = {} } = {}) {
+    if (!attachment) throw new Error('فایلی برای بررسی انتخاب نشده است.');
+    const userPrompt = String(prompt || '').trim() || 'این فایل را برای حسابداری آبان کلکتور بررسی و خلاصه کن و اگر سفارش یا فیش واریزی در آن هست اطلاعات دقیق را استخراج کن.';
+    const geminiKey = getGeminiApiKey();
+    const groqKey = getGroqApiKey();
+
+    const sysInstruction =
+      'تو «عمو حسابدار» دستیار رسمی حسابداری آبان کلکتور هستی. پاسخ را به فارسی کوتاه، دقیق و کاربردی بنویس. ' +
+      'ارز همیشه «تومان» و واحد ۶ کالای رسمی (کلکتور، بالاتنه، مغزی، دنباله، تبدیل، درپوش کلکتور) همیشه «عدد» است. ' +
+      'اگر در فایل سفارش مشتری وجود دارد، نام مشتری، کالاها، سایز/حفره و تعداد را شفاف فهرست کن.';
+
+    // 1. Try Gemini multimodal if key exists (handles images, PDFs & text cleanly)
+    if (geminiKey) {
+      const parts = [{ text: `${sysInstruction}\n\nپیام کاربر: ${userPrompt}` }];
+      if (attachment.textContent) {
+        parts.push({ text: `\n\nمحتوای فایل (${attachment.name}):\n${String(attachment.textContent).slice(0, 14000)}` });
+      }
+      if (attachment.base64Data && attachment.mimeType && (attachment.kind === 'image' || attachment.kind === 'pdf')) {
+        parts.push({
+          inlineData: {
+            mimeType: attachment.mimeType,
+            data: attachment.base64Data
+          }
+        });
+      }
+      const models = [getGeminiModel(), 'gemini-2.5-flash', 'gemini-2.0-flash'].filter((v, i, a) => v && a.indexOf(v) === i);
+      for (const modelId of models) {
+        try {
+          const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelId)}:generateContent?key=${encodeURIComponent(geminiKey)}`;
+          const res = await fetch(url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              contents: [{ role: 'user', parts }],
+              generationConfig: { temperature: 0.2, maxOutputTokens: 900 }
+            })
+          });
+          if (!res.ok) continue;
+          const json = await res.json();
+          const reply = json?.candidates?.[0]?.content?.parts?.map((p) => p.text || '').join('\n').trim();
+          if (reply) return { reply_fa: reply, provider: 'gemini', model: modelId };
+        } catch (e) {}
+      }
+    }
+
+    // 2. Try Groq (Vision for images, Chat for text/CSV/PDF-text)
+    if (groqKey) {
+      try {
+        const isImage = attachment.kind === 'image' && attachment.dataUrl;
+        const model = isImage ? 'meta-llama/llama-4-scout-17b-16e-instruct' : getGroqChatModel();
+        const userContent = isImage
+          ? [
+              { type: 'text', text: userPrompt },
+              { type: 'image_url', image_url: { url: attachment.dataUrl } }
+            ]
+          : `${userPrompt}\n\nفایل پیوست (${attachment.name}):\n${String(attachment.textContent || '(فایل باینری)').slice(0, 12000)}`;
+
+        const res = await fetch(GROQ_CHAT_URL, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${groqKey}`
+          },
+          body: JSON.stringify({
+            model,
+            temperature: 0.2,
+            max_tokens: 900,
+            messages: [
+              { role: 'system', content: sysInstruction },
+              { role: 'user', content: userContent }
+            ]
+          })
+        });
+        if (res.ok) {
+          const json = await res.json();
+          const reply = json?.choices?.[0]?.message?.content?.trim();
+          if (reply) return { reply_fa: reply, provider: 'groq', model };
+        }
+      } catch (e) {}
+    }
+
+    // 3. Graceful local deterministic fallback when no API key is set
+    if (attachment.textContent) {
+      const lines = String(attachment.textContent).split(/\r?\n/).filter((l) => l.trim().length > 0);
+      const preview = lines.slice(0, 5).join('\n');
+      return {
+        reply_fa: `فایل «${attachment.name}» خوانده شد (${lines.length} خط).\nپیش‌نمایش:\n${preview}\n\nبرای تحلیل هوشمند کامل، کلید Groq یا Gemini را در تنظیمات وارد کنید.`,
+        provider: 'local'
+      };
+    }
+
+    return {
+      reply_fa: `فایل «${attachment.name}» دریافت شد. برای بررسی هوشمند تصویر یا PDF، لطفاً کلید Gemini یا Groq را در بخش تنظیمات ذخیره کنید.`,
+      provider: 'local'
+    };
+  }
+
   return {
     DEFAULT_API_URL,
     DEFAULT_API_KEY,
@@ -1349,6 +1450,7 @@ window.AbanAPI = (function () {
     parseAccountingIntentWithGemini,
     buildAccountingSystemPrompt,
     parseAccountingIntent,
+    analyzeAttachmentWithAI,
     GEMINI_TTS_MODELS,
     DEFAULT_GEMINI_TTS_VOICE,
     isGeminiTtsEnabled,

@@ -277,12 +277,21 @@
   function normalizeInvoiceForRender(invoice = {}) {
     const rawNo = String(invoice.invoiceNo || invoice.invoiceNumber || '۱۱۰۳').replace(/^#|^INV-/i, '').trim();
     const invNoFa = toPersianDigits(rawNo || '۱۱۰۳');
-    const dateFa = toPersianDigits(invoice.date || (window.AbanData ? AbanData.getTodayJalali() : '۱۴۰۵/۱۰/۰۷'));
+    const rawDate = invoice.date || (window.AbanData ? AbanData.getTodayJalali() : '1405/10/07');
+    const dateFa = window.AbanData && typeof AbanData.formatShortJalaliDate === 'function'
+      ? AbanData.formatShortJalaliDate(rawDate, true)
+      : toPersianDigits(String(rawDate).split('T')[0].replace(/-/g, '/'));
     const cleanBuyer = stripCustomerCodeFromName(invoice.customerName || 'مشتری گرامی') || 'مشتری گرامی';
     const note = String(invoice.note || '').trim();
     const rawLines = Array.isArray(invoice.lines) ? invoice.lines : [];
     const lines = rawLines.map((ln, idx) => {
-      const name = String(ln.name || ln.itemName || 'کالا').trim();
+      const baseName = String(ln.displayName || ln.name || ln.itemName || 'کالا').trim();
+      const name =
+        !ln.displayName && (ln.variantLabel || ln.holeCount) && window.AbanData && typeof AbanData.formatItemDisplayName === 'function'
+          ? (baseName.includes(String(ln.variantLabel || '')) && (!ln.holeCount || baseName.includes('حفره'))
+              ? baseName
+              : AbanData.formatItemDisplayName(baseName, ln.variantLabel, ln.holeCount))
+          : baseName;
       const qty = Math.max(1, Number(ln.qty ?? ln.totalQty ?? 1) || 1);
       const unitPrice = parseAmountSafe(ln.unitPrice);
       const lineTotal = parseAmountSafe(ln.lineTotal ?? ln.rowTotal ?? (qty * unitPrice));

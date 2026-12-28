@@ -16,7 +16,7 @@
     href="https://fonts.googleapis.com/css2?family=Vazirmatn:wght@400;500;600;700;800&display=swap"
     rel="stylesheet"
   />
-  <link rel="stylesheet" href="styles.css?v=17.0" />
+  <link rel="stylesheet" href="styles.css?v=17.1" />
 </head>
 <body data-section="dashboard">
   <!-- =====================================================================
@@ -102,19 +102,22 @@
         <div class="kpi-strip" aria-label="خلاصه وضعیت مالی">
           <div class="kpi-box">
             <span class="kpi-title">فروش امروز</span>
-            <strong class="kpi-num" id="kpi-today-sales">۰ تومان</strong>
+            <strong class="kpi-num" id="kpi-today-sales">۰</strong>
+            <span class="kpi-unit">تومان</span>
             <span class="kpi-meta" id="kpi-today-sales-sub">۰ فاکتور صادر شده</span>
           </div>
 
           <div class="kpi-box">
             <span class="kpi-title">بدهکاران</span>
-            <strong class="kpi-num" id="kpi-debtors-total">۰ تومان</strong>
+            <strong class="kpi-num" id="kpi-debtors-total">۰</strong>
+            <span class="kpi-unit">تومان</span>
             <span class="kpi-meta" id="kpi-debtors-count">۰ مشتری بدهکار</span>
           </div>
 
           <div class="kpi-box">
             <span class="kpi-title">تعداد فاکتور</span>
-            <strong class="kpi-num" id="kpi-invoices-count">۰ فاکتور</strong>
+            <strong class="kpi-num" id="kpi-invoices-count">۰</strong>
+            <span class="kpi-unit">فاکتور</span>
             <span class="kpi-meta" id="kpi-invoices-sub">در این ماه</span>
           </div>
         </div>
@@ -522,14 +525,23 @@
 
       <div id="ai-chat-messages" class="amo-chat-messages"></div>
 
+      <div id="ai-attachment-bar" class="amo-attachment-bar hidden" aria-live="polite">
+        <div class="amo-attachment-chip">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"></path>
+          </svg>
+          <span id="ai-attachment-name" class="amo-attachment-name">فایل انتخاب‌شده</span>
+          <button type="button" id="ai-attachment-remove" class="amo-attachment-remove" aria-label="حذف فایل پیوست">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="18" y1="6" x2="6" y2="18"></line>
+              <line x1="6" y1="6" x2="18" y2="18"></line>
+            </svg>
+          </button>
+        </div>
+      </div>
+
       <form id="ai-chat-form" class="amo-input-bar">
-        <input
-          type="text"
-          id="ai-text-input"
-          class="amo-text-input"
-          placeholder="پیام خود را بنویسید..."
-          autocomplete="off"
-        />
+        <!-- Right side (RTL start): Mic (Hold-to-Talk) / Send -->
         <button
           type="button"
           id="ai-mic-btn"
@@ -555,6 +567,34 @@
             <polygon points="22 2 15 22 11 13 2 9 22 2"></polygon>
           </svg>
         </button>
+
+        <!-- Center: Message input -->
+        <input
+          type="text"
+          id="ai-text-input"
+          class="amo-text-input"
+          placeholder="پیام خود را بنویسید..."
+          autocomplete="off"
+        />
+
+        <!-- Left side (RTL end): Attach file (paperclip) -->
+        <button
+          type="button"
+          id="ai-attach-btn"
+          class="amo-attach-btn"
+          title="پیوست فایل (عکس، PDF، CSV، متن یا اکسل)"
+          aria-label="پیوست فایل"
+        >
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"></path>
+          </svg>
+        </button>
+        <input
+          type="file"
+          id="ai-file-input"
+          class="hidden"
+          accept="image/*,.pdf,.txt,.csv,.tsv,.json,.xlsx,.xls"
+        />
       </form>
     </div>
   </section>
@@ -701,14 +741,14 @@
   <!-- Dedicated Print Mount for @media print -->
   <div id="dedicated-print-mount"></div>
 
-  <script src="js/data.js?v=17.0"></script>
-  <script src="js/api.js?v=17.0"></script>
-  <script src="js/invoice-middleware.js?v=17.0"></script>
-  <script src="js/brain.js?v=17.0"></script>
-  <script src="js/pdf-tools.js?v=17.0"></script>
-  <script src="js/tinyasr-engine.js?v=17.0"></script>
-  <script src="js/app.js?v=17.0"></script>
-  <script src="js/ai-assistant.js?v=17.0"></script>
+  <script src="js/data.js?v=17.1"></script>
+  <script src="js/api.js?v=17.1"></script>
+  <script src="js/invoice-middleware.js?v=17.1"></script>
+  <script src="js/brain.js?v=17.1"></script>
+  <script src="js/pdf-tools.js?v=17.1"></script>
+  <script src="js/tinyasr-engine.js?v=17.1"></script>
+  <script src="js/app.js?v=17.1"></script>
+  <script src="js/ai-assistant.js?v=17.1"></script>
   <script>
     if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
       window.addEventListener('load', () => {

@@ -126,6 +126,8 @@ html {
   font-feature-settings: "rlig" 1, "calt" 1;
   text-rendering: optimizeLegibility;
   -webkit-text-size-adjust: 100%;
+  height: 100%;
+  overflow: hidden;
 }
 
 body {
@@ -134,9 +136,9 @@ body {
   background-color: var(--bg-page);
   color: var(--text-main);
   line-height: 1.55;
-  min-height: 100vh;
-  min-height: 100dvh;
-  overflow-x: hidden;
+  height: 100%;
+  height: 100dvh;
+  overflow: hidden;
   -webkit-font-smoothing: antialiased;
 }
 
@@ -207,16 +209,18 @@ input[type="tel"] {
 .app-frame {
   max-width: 780px;
   margin: 0 auto;
-  min-height: 100vh;
-  min-height: 100dvh;
+  height: 100vh;
+  height: 100dvh;
+  max-height: 100dvh;
   display: flex;
   flex-direction: column;
   position: relative;
+  overflow: hidden;
 }
 
 .app-topbar {
-  position: sticky;
-  top: 0;
+  flex-shrink: 0;
+  position: relative;
   z-index: 40;
   background: var(--bg-card);
   border-bottom: 1px solid var(--border-line);
@@ -329,7 +333,12 @@ html[data-theme="dark"] .brand-title {
 /* Main Views Container */
 .views-container {
   flex: 1;
-  padding: 14px 16px calc(var(--nav-height) + 34px + env(safe-area-inset-bottom, 0px));
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-y: contain;
+  padding: 14px 16px calc(var(--nav-height) + 40px + env(safe-area-inset-bottom, 0px));
 }
 
 .view-page {
@@ -553,7 +562,7 @@ html[data-theme="dark"] .brand-title {
 .kpi-strip {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px;
+  gap: 8px;
   margin-bottom: 18px;
 }
 
@@ -561,34 +570,44 @@ html[data-theme="dark"] .brand-title {
   background: var(--bg-card);
   border: 1px solid var(--border-line);
   border-radius: 12px;
-  padding: 12px 10px;
+  padding: 11px 8px;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 2px;
   min-width: 0;
 }
 
 .kpi-title {
-  font-size: 0.76rem;
+  font-size: 0.74rem;
   font-weight: 600;
   color: var(--text-sub);
+  margin-bottom: 2px;
 }
 
 .kpi-num {
-  font-size: 0.96rem;
+  font-size: clamp(0.76rem, 3.25vw, 1.02rem);
   font-weight: 800;
   color: var(--text-main);
+  line-height: 1.25;
+  letter-spacing: -0.02em;
   white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow: visible;
+  text-overflow: clip;
+}
+
+.kpi-unit {
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--text-sub);
+  line-height: 1.2;
+  margin-bottom: 2px;
 }
 
 .kpi-meta {
-  font-size: 0.72rem;
+  font-size: 0.7rem;
   color: var(--text-muted);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  white-space: normal;
+  line-height: 1.35;
 }
 
 .section-head-row {
@@ -636,15 +655,31 @@ html[data-theme="dark"] .brand-title {
   align-items: flex-start;
   gap: 5px;
   min-width: 0;
+  flex: 1;
+}
+
+.inv-recent-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.inv-recent-code {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--text-sub);
+  font-variant-numeric: tabular-nums;
 }
 
 .row-primary-title {
-  font-size: 0.92rem;
+  font-size: 0.91rem;
   font-weight: 700;
   color: var(--text-main);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: normal;
+  word-break: break-word;
+  overflow: visible;
+  line-height: 1.45;
   max-width: 100%;
 }
 
@@ -710,7 +745,7 @@ html[data-theme="dark"] .brand-title {
    VIEW 2: INVOICE BUILDER (صدور فاکتور)
    ========================================================================== */
 #view-invoice {
-  padding-bottom: 132px;
+  padding-bottom: 168px;
 }
 
 .page-subhead {
@@ -849,10 +884,10 @@ html[data-theme="dark"] .brand-title {
   color: var(--section-accent);
 }
 
-/* Official 6 Product Picker inside Invoice Builder */
+/* Official 6 Product Accordion Picker inside Invoice Builder */
 .item-picker-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  display: flex;
+  flex-direction: column;
   gap: 8px;
   margin-bottom: 14px;
   padding: 10px;
@@ -861,29 +896,175 @@ html[data-theme="dark"] .brand-title {
   border-radius: 10px;
 }
 
-.picker-prod-btn {
+.acc-prod-card {
   background: var(--bg-card);
   border: 1px solid var(--border-line);
+  border-radius: 9px;
+  overflow: hidden;
+}
+
+.acc-prod-card.open {
+  border-color: var(--section-accent);
+}
+
+.acc-prod-head {
+  width: 100%;
+  padding: 10px 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  text-align: right;
+}
+
+.acc-prod-head:hover {
+  background: var(--bg-subtle);
+}
+
+.acc-prod-title-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.acc-prod-title-wrap strong {
+  font-size: 0.88rem;
+  font-weight: 800;
+  color: var(--text-main);
+}
+
+.acc-prod-title-wrap span {
+  font-size: 0.74rem;
+  color: var(--text-sub);
+  font-variant-numeric: tabular-nums;
+}
+
+.acc-chevron {
+  color: var(--text-muted);
+  transition: transform var(--dur) var(--ease-fast);
+  flex-shrink: 0;
+}
+
+.acc-prod-card.open .acc-chevron {
+  transform: rotate(180deg);
+  color: var(--section-accent);
+}
+
+.acc-prod-body {
+  padding: 10px 12px 12px;
+  border-top: 1px solid var(--border-line);
+  background: var(--bg-page);
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.acc-variants-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.acc-variant-btn {
+  flex: 1 1 calc(50% - 4px);
+  min-width: 120px;
+  background: var(--bg-card);
+  border: 1px solid var(--border-strong);
   border-radius: 8px;
-  padding: 9px 10px;
+  padding: 8px 10px;
   text-align: right;
   display: flex;
   flex-direction: column;
   gap: 2px;
 }
 
-.picker-prod-btn:hover {
+.acc-variant-btn:hover,
+.acc-variant-btn.selected {
   border-color: var(--section-accent);
+  background: var(--section-accent-soft);
 }
 
-.picker-prod-btn strong {
-  font-size: 0.85rem;
+.acc-variant-btn strong {
+  font-size: 0.82rem;
+  font-weight: 700;
   color: var(--text-main);
 }
 
-.picker-prod-btn span {
-  font-size: 0.74rem;
+.acc-variant-btn span {
+  font-size: 0.72rem;
   color: var(--text-sub);
+  font-variant-numeric: tabular-nums;
+}
+
+.collector-holes-box {
+  background: var(--bg-card);
+  border: 1px solid var(--border-line);
+  border-radius: 8px;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.collector-holes-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.8rem;
+  font-weight: 700;
+}
+
+.collector-holes-input {
+  width: 82px;
+  height: 34px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--bg-page);
+  text-align: center;
+  font-size: 0.9rem;
+  font-weight: 800;
+  color: var(--text-main);
+}
+
+.hole-preset-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.hole-preset-btn {
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-page);
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: var(--text-sub);
+  font-variant-numeric: tabular-nums;
+}
+
+.hole-preset-btn.active {
+  border-color: var(--section-accent);
+  background: var(--section-accent-soft);
+  color: var(--section-accent);
+}
+
+.hole-preview-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 6px;
+  border-top: 1px dashed var(--border-line);
+  font-size: 0.78rem;
+  color: var(--text-sub);
+}
+
+.hole-preview-bar strong {
+  color: var(--section-accent);
+  font-size: 0.86rem;
   font-variant-numeric: tabular-nums;
 }
 
@@ -1093,9 +1274,103 @@ html[data-theme="dark"] .brand-title {
   border-radius: 12px;
   padding: 13px 15px;
   display: flex;
+  flex-direction: column;
+  gap: 0;
+}
+
+.catalog-item-main-row {
+  display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 10px;
+}
+
+.catalog-variants-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-right: 6px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--section-accent-soft);
+  color: var(--section-accent);
+  font-size: 0.7rem;
+  font-weight: 700;
+}
+
+.catalog-variants-panel {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-line);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.catalog-variants-hint {
+  font-size: 0.74rem;
+  color: var(--text-sub);
+}
+
+.variant-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-line);
+}
+
+.variant-row-info {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.variant-row-info strong {
+  font-size: 0.84rem;
+  font-weight: 700;
+  color: var(--text-main);
+}
+
+.variant-row-info span {
+  font-size: 0.74rem;
+  color: var(--text-sub);
+  font-variant-numeric: tabular-nums;
+}
+
+.variant-row-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.variant-add-form {
+  display: grid;
+  grid-template-columns: 1fr 1fr auto;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.variant-add-form .text-control {
+  height: 36px;
+  font-size: 0.8rem;
+  padding: 0 9px;
+}
+
+.variant-add-btn {
+  height: 36px;
+  padding: 0 12px;
+  border-radius: 8px;
+  background: var(--section-accent);
+  color: #FFFFFF;
+  font-size: 0.78rem;
+  font-weight: 700;
+  white-space: nowrap;
 }
 
 .catalog-item-right {
@@ -1698,6 +1973,70 @@ html[data-theme="dark"] .amo-pdf-total strong {
   gap: 8px;
 }
 
+.amo-attachment-bar {
+  padding: 7px 14px;
+  background: var(--bg-subtle);
+  border-top: 1px solid var(--border-line);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.amo-attachment-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  max-width: 100%;
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: var(--bg-card);
+  border: 1px solid var(--border-strong);
+  color: var(--aban-teal);
+  font-size: 0.78rem;
+  font-weight: 700;
+}
+
+html[data-theme="dark"] .amo-attachment-chip {
+  color: #7DD3FC;
+}
+
+.amo-attachment-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 220px;
+}
+
+.amo-attachment-remove {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-sub);
+  background: var(--bg-subtle);
+  flex-shrink: 0;
+}
+
+.amo-attachment-remove:hover {
+  color: #DC2626;
+}
+
+.amo-msg-attach-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-bottom: 5px;
+  padding: 3px 8px;
+  border-radius: 7px;
+  background: var(--bg-card);
+  border: 1px solid var(--border-line);
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: var(--aban-teal);
+}
+
 .amo-input-bar {
   padding: 10px 14px calc(10px + env(safe-area-inset-bottom, 0px));
   background: var(--bg-card);
@@ -1705,6 +2044,30 @@ html[data-theme="dark"] .amo-pdf-total strong {
   display: flex;
   align-items: center;
   gap: 8px;
+}
+
+.amo-attach-btn {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-line);
+  color: var(--text-sub);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.amo-attach-btn:hover {
+  border-color: var(--aban-teal);
+  color: var(--aban-teal);
+}
+
+.amo-attach-btn.has-file {
+  background: var(--aban-teal-soft);
+  border-color: var(--aban-teal);
+  color: var(--aban-teal);
 }
 
 .amo-text-input {
@@ -1747,18 +2110,18 @@ html[data-theme="dark"] .amo-pdf-total strong {
 .modal-backdrop {
   position: fixed;
   inset: 0;
-  background: rgba(15, 23, 42, 0.48);
-  z-index: 110;
+  background: rgba(15, 23, 42, 0.52);
+  z-index: 120;
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 16px;
+  padding: 12px;
 }
 
 .modal-card {
   width: 100%;
   max-width: 440px;
-  max-height: 90dvh;
+  max-height: calc(100dvh - 24px);
   overflow-y: auto;
   background: var(--bg-card);
   border: 1px solid var(--border-line);
@@ -1769,6 +2132,17 @@ html[data-theme="dark"] .amo-pdf-total strong {
 
 .modal-card-wide {
   max-width: 820px;
+  max-height: calc(100dvh - 20px);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 14px;
+}
+
+.modal-card-wide .modal-card-head {
+  flex-shrink: 0;
+  padding-bottom: 10px;
+  margin-bottom: 10px;
 }
 
 .modal-card-head {
@@ -1837,18 +2211,44 @@ html[data-theme="dark"] .amo-pdf-total strong {
 }
 
 .pdf-modal-paper-host {
-  max-height: 62dvh;
-  overflow: auto;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  -webkit-overflow-scrolling: touch;
   border: 1px solid var(--border-line);
-  border-radius: 8px;
+  border-radius: 10px;
+  background: var(--bg-subtle);
+  padding: 8px;
+  margin-bottom: 10px;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+}
+
+.pdf-scale-stage {
+  direction: ltr;
+  position: relative;
+  overflow: hidden;
+  margin: 0 auto;
+  flex-shrink: 0;
+  border-radius: 4px;
+  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.08);
   background: #FFFFFF;
-  margin-bottom: 14px;
+}
+
+.pdf-scale-inner {
+  width: 794px;
+  transform-origin: top left;
 }
 
 .pdf-modal-actions {
+  flex-shrink: 0;
   display: flex;
   flex-direction: column;
   gap: 8px;
+  padding-top: 2px;
+  padding-bottom: env(safe-area-inset-bottom, 0px);
 }
 
 .pdf-modal-subactions {
@@ -1900,18 +2300,27 @@ html[data-theme="dark"] .amo-pdf-total strong {
   }
 
   .kpi-strip {
-    gap: 7px;
+    gap: 6px;
   }
 
   .kpi-box {
-    padding: 10px 8px;
+    padding: 9px 6px;
   }
 
   .kpi-num {
-    font-size: 0.84rem;
+    font-size: clamp(0.72rem, 3.4vw, 0.92rem);
   }
 
   .pdf-modal-subactions {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .pdf-modal-subactions .outline-btn {
+    padding: 0 8px;
+    font-size: 0.78rem;
+  }
+
+  .variant-add-form {
     grid-template-columns: 1fr;
   }
 }
@@ -1936,7 +2345,11 @@ html[data-theme="dark"] .amo-pdf-total strong {
   }
 
   html,
-  body {
+  body,
+  .app-frame {
+    height: auto !important;
+    max-height: none !important;
+    overflow: visible !important;
     background: #FFFFFF !important;
     color: #0F172A !important;
   }
