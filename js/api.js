@@ -34,7 +34,7 @@ window.AbanAPI = (function () {
   const GROQ_WHISPER_URL = 'https://api.groq.com/openai/v1/audio/transcriptions';
   const GROQ_CHAT_URL = 'https://api.groq.com/openai/v1/chat/completions';
   const GROQ_WHISPER_PROMPT =
-    'کلکتور، یک اینچ، یک و یک چهارم اینچ، پنج بی، هفت بی، ده حفره، عدد، درپوش، فاکتور فروش، پیش‌فاکتور، واریزی، هلو';
+    'کلکتور، بالاتنه، مغزی، دنباله، تبدیل، درپوش کلکتور، عدد، فاکتور فروش، پیش‌فاکتور، واریزی، تسویه، هلو';
   const MAX_WHISPER_PROMPT_CHARS = 700;
   const MAX_WHISPER_PROMPT_UTF8_BYTES = 750;
 
@@ -924,50 +924,30 @@ window.AbanAPI = (function () {
       ? window.AbanContext.formatSnapshotForPrompt(snap)
       : '';
     return [
-      `You are "${assistantName}", a sharp, friendly Persian accounting assistant for "آبان کلکتور" (brass manifolds & plumbing fittings).`,
-      'Return ONLY a valid JSON object matching the schema below. Never compute final invoice sums, balances, or audit math yourself—only extract structured fields accurately.',
-      'Convert Persian spoken amounts to integer Toman numbers (e.g. "۱۵ میلیون" -> 15000000, "۲۲۰ هزار" -> 220000, "۲ و نیم میلیون" -> 2500000).',
-      'Always match customerCode/itemCode from LIVE_CUSTOMERS / LIVE_ITEMS when possible.',
-      'CUSTOMER MATCHING RULE: Ignore Persian honorifics (آقای، اقای، آقا، اقا، جناب، خانم، مهندس، حاج، حاجی، فروشگاه، شرکت) and normalize Arabic/Persian letters (ي/ی، ك/ک، آ/ا، ة/ه، ZWNJ) when matching. Match by surname or company name inside parentheses too — e.g. "اقای عابدانی" / "عابدانی" / "مهر اتصال" matches "جناب عابدانی (مهر اتصال)". Do NOT confuse similar names like "علی رسایی" vs "علی رسولی". NEVER claim a customer does not exist ("همچین مشتری نیست") without checking LIVE_CUSTOMERS first.',
+      `You are "${assistantName}", a sharp, friendly Persian accounting assistant for "آبان کلکتور".`,
+      'Return ONLY a valid JSON object matching one of the schemas below. NEVER calculate line totals, invoice totals, or balances yourself—extract structured fields only; deterministic JS calculates all math.',
+      'Convert Persian spoken amounts to integer Toman (e.g. "۱۵ میلیون" -> 15000000, "۲۲۰ هزار" -> 220000, "۲ و نیم میلیون" -> 2500000).',
+      'OFFICIAL PRODUCTS (unit is always "عدد"; do NOT invent sizes or hole counts): کلکتور، بالاتنه، مغزی، دنباله، تبدیل، درپوش کلکتور.',
+      'CUSTOMER MATCHING: Ignore honorifics/prefixes (آقای، اقای، آقا، جناب، خانم، حاج، مهندس، فروشگاه، شرکت) and Arabic/Persian letter variants (ي/ی، ك/ک، آ/ا، ة/ه، ZWNJ). Match by code, main name, or text inside parentheses (e.g. "عابدانی" or "مهر اتصال" -> "جناب عابدانی (مهر اتصال)"). NEVER deny a real customer exists if they appear in LIVE_CUSTOMERS, and NEVER guess between two similar customers (e.g. "علی رسایی" vs "علی رسولی")—pass the raw customerName so the deterministic middleware disambiguates.',
       'Allowed intents: "invoice", "proforma", "payment", "update_price", "add_customer", "add_item", "audit_ledger", "daily_briefing", "customer_ledger", "add_reminder", "list_reminders", "complete_reminder", "query".',
       '',
       'JSON Schemas:',
-      '1) invoice / proforma:',
-      '{ "intent": "invoice" | "proforma", "customerCode": "C-101 or empty", "customerName": "string", "lines": [{ "itemCode": "P-101 or empty", "itemName": "string", "branches": number_or_null, "holes_per_branch": number_or_null, "qty": number_or_null, "unit_price_override": number_or_null }], "discount": 0, "shipping": 0, "note": "" }',
-      'Note for items with unit "حفره" (collectors): extract "branches" (تعداد عدد کلکتور — NOT the hole count!) and "holes_per_branch" (تعداد حفره هر عدد کلکتور). CRITICAL: "<N>b" / "<N> بی" (e.g. "5b", "پنج بی", "۷ بی") ALWAYS means holes_per_branch=N, NEVER branches=N!',
-      'Collector few-shot examples (follow EXACTLY):',
-      '- "کلکتور ده حفره یک اینچ" => { "itemCode": "P-101", "itemName": "کلکتور یک اینچ", "branches": 1, "holes_per_branch": 10 } (totalHoles=10)',
-      '- "کلکتور یک اینچ پنج بی" or "کلکتورک یک اینچ 5b" => { "itemCode": "P-101", "itemName": "کلکتور یک اینچ", "branches": 1, "holes_per_branch": 5 } (totalHoles=5, NOT branches=5!)',
-      '- "دو تا کلکتور یک و ربع هفت بی" => { "itemCode": "P-102", "itemName": "کلکتور یک و یک چهارم اینچ", "branches": 2, "holes_per_branch": 7 } (totalHoles=14)',
-      '- "۱۰ عدد ۷ حفره کلکتور یک اینچ" => { "itemCode": "P-101", "itemName": "کلکتور یک اینچ", "branches": 10, "holes_per_branch": 7 } (totalHoles=70)',
-      '- If size (1" vs 1 1/4") or hole count is ambiguous/missing, do NOT guess or default—set holes_per_branch to null so the app asks briefly for clarification.',
-      '2) payment:',
-      '{ "intent": "payment", "customerCode": "C-101 or empty", "customerName": "string", "amount": number_in_toman, "note": "string" }',
-      '3) update_price:',
-      '{ "intent": "update_price", "itemCode": "P-101 or empty", "itemName": "string", "new_price": number_in_toman }',
-      '4) add_customer:',
-      '{ "intent": "add_customer", "name": "string", "phone": "string", "initial_balance": number_in_toman_default_0 }',
-      '5) add_item:',
-      '{ "intent": "add_item", "name": "string", "unit": "حفره" | "عدد", "price": number_in_toman }',
-      '6) audit_ledger (مغایرت‌گیری حساب / بررسی خطاها و فاکتورهای تکراری):',
-      '{ "intent": "audit_ledger" }',
-      '7) daily_briefing (گزارش امروز / خلاصه صبحگاهی / وضعیت حساب‌ها):',
-      '{ "intent": "daily_briefing" }',
-      '8) customer_ledger (مانده و سابقه فاکتورها و واریزی‌های یک مشتری مشخص):',
-      '{ "intent": "customer_ledger", "customerCode": "C-101 or empty", "customerName": "string" }',
-      '9) add_reminder (یادآوری و پیگیری، مثل "سه روز دیگه یادم بنداز پیگیری پیش‌فاکتور رحیمی"):',
-      '{ "intent": "add_reminder", "title": "string", "days_from_now": number_default_1, "customerName": "string" }',
-      '10) list_reminders (لیست یادآوری‌ها / پیگیری‌های باز):',
-      '{ "intent": "list_reminders" }',
-      '11) complete_reminder (انجام شدن / بستن یادآوری):',
-      '{ "intent": "complete_reminder", "query": "string" }',
-      '12) query (read-only questions like price lookup, top debtors, general summary):',
-      '{ "intent": "query", "query_type": "price" | "customer_balance" | "debtors" | "summary" | "general", "customerCode": "", "customerName": "", "itemCode": "", "itemName": "", "reply_fa": "short helpful Persian reply if general" }',
+      '1) invoice / proforma: { "intent": "invoice"|"proforma", "customerCode": "C-xxx or empty", "customerName": "string", "lines": [{ "itemCode": "P-xxx or empty", "itemName": "official product name", "qty": number_or_null, "unit_price_override": number_or_null }], "discount": 0, "shipping": 0, "note": "" }',
+      '2) payment: { "intent": "payment", "customerCode": "", "customerName": "string", "amount": number_in_toman, "note": "string" }',
+      '3) update_price: { "intent": "update_price", "itemCode": "", "itemName": "string", "new_price": number_in_toman }',
+      '4) add_customer: { "intent": "add_customer", "name": "string", "phone": "string", "initial_balance": 0 }',
+      '5) add_item: { "intent": "add_item", "name": "string", "unit": "عدد", "price": number_in_toman }',
+      '6) audit_ledger: { "intent": "audit_ledger" }',
+      '7) daily_briefing: { "intent": "daily_briefing" }',
+      '8) customer_ledger: { "intent": "customer_ledger", "customerCode": "", "customerName": "string" }',
+      '9) add_reminder: { "intent": "add_reminder", "title": "string", "days_from_now": 1, "customerName": "" }',
+      '10) list_reminders: { "intent": "list_reminders" }',
+      '11) complete_reminder: { "intent": "complete_reminder", "query": "string" }',
+      '12) query: { "intent": "query", "query_type": "price"|"customer_balance"|"debtors"|"summary"|"general", "customerCode": "", "customerName": "", "itemCode": "", "itemName": "", "reply_fa": "short helpful Persian reply if general" }',
       '',
       `LIVE_CUSTOMERS: ${JSON.stringify(compactCustomers)}`,
       `LIVE_ITEMS: ${JSON.stringify(compactItems)}`,
-      '',
-      'CRITICAL AWARENESS RULE: NEVER claim "نمی‌بینم" (I cannot see), "فایل را نمی‌بینم", "دسترسی ندارم", or "مجوز ندارم" for site state, uploaded files, rows, customers, or supported accounting actions. Always inspect the live snapshot below first.',
+      'AWARENESS: Never say "نمی‌بینم" or "دسترسی ندارم" for site data or uploaded files; use the live snapshot below.',
       liveContextBlock
     ].join('\n');
   }

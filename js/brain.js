@@ -49,14 +49,17 @@
   ]);
 
   function normalizeBaseFa(str) {
+    if (typeof window !== 'undefined' && window.AbanInvoiceMiddleware && window.AbanInvoiceMiddleware.normalizeFa) {
+      return window.AbanInvoiceMiddleware.normalizeFa(str);
+    }
     return toLatinDigits(str)
       .replace(/[آأإٱ]/g, 'ا')
       .replace(/[يىئ]/g, 'ی')
       .replace(/ك/g, 'ک')
-      .replace(/ة/g, 'ه')
+      .replace(/[ةۀ]/g, 'ه')
       .replace(/ؤ/g, 'و')
       .replace(/\u0640/g, '')
-      .replace(/[ًٌٍَُِّْٰ]/g, '')
+      .replace(/[\u064B-\u065F\u0670]/g, '')
       .replace(/[\u200c\u200d\u200e\u200f\ufeff]/g, ' ')
       .replace(/[()\[\]{}«»"'`،,؛;:.!?؟\-–—_\\/|]+/g, ' ')
       .replace(/\s+/g, ' ')
@@ -65,6 +68,9 @@
   }
 
   function stripHonorifics(str) {
+    if (typeof window !== 'undefined' && window.AbanInvoiceMiddleware && window.AbanInvoiceMiddleware.stripHonorifics) {
+      return window.AbanInvoiceMiddleware.stripHonorifics(str);
+    }
     const norm = normalizeBaseFa(str);
     if (!norm) return '';
     const tokens = norm.split(' ').filter(Boolean);
@@ -130,6 +136,9 @@
   }
 
   function matchCustomers(queryName, customers = [], { code = '' } = {}) {
+    if (typeof window !== 'undefined' && window.AbanInvoiceMiddleware && window.AbanInvoiceMiddleware.matchCustomers) {
+      return window.AbanInvoiceMiddleware.matchCustomers(queryName, customers, { code });
+    }
     const list = Array.isArray(customers) ? customers : [];
     const empty = { best: null, exact: false, ambiguous: false, score: 0, candidates: [] };
     if (!list.length) return empty;
@@ -303,31 +312,15 @@
     const autoFixes = [];
     let s = normalizeBaseFa(rawText);
 
-    // 1. Common Whisper mishearings of «کلکتور»
+    // 1. Common Whisper/ASR mishearings of «کلکتور»
     const collectorBefore = s;
-    s = s.replace(/(^|\s)(?:کلکتورک|کلکتر|کالکتور|کلیکتور|کولکتور|کلکتو)(?=\s|$|[0-9])/g, '$1کلکتور');
+    s = s.replace(/(^|\s)(?:کلکتورک|کلکتر|کالکتور|کلیکتور|کولکتور|کلکتو|کلتور)(?=\s|$|[0-9])/g, '$1کلکتور');
     if (s !== collectorBefore) autoFixes.push('اصلاح املای کلکتور');
 
-    // 2. Sizes: یک و ربع / 1 1/4 / 1.25 -> ۱ و ۱/۴ اینچ
-    const sizeBefore = s;
-    s = s
-      .replace(/یک\s*و\s*ربع(?:\s*اینچ)?/g, '۱ و ۱/۴ اینچ')
-      .replace(/یک\s*و\s*یک\s*چهارم(?:\s*اینچ)?/g, '۱ و ۱/۴ اینچ')
-      .replace(/\b1\s*(?:1\/4|\.\s*25)\s*(?:اینچ|inch|")?/gi, '۱ و ۱/۴ اینچ');
-    if (s !== sizeBefore) autoFixes.push('استانداردسازی سایز ۱ و ۱/۴ اینچ');
-
-    // 3. Spoken b-notation for collector holes: «پنج بی», «5 بی», «5b» -> «5 حفره»
-    const holeBefore = s;
-    s = s.replace(
-      /(یک|دو|سه|چهار|پنج|پنچ|شش|شیش|هفت|هشت|نه|ده|یازده|دوازده|سیزده|چهارده|پانزده|\d{1,2})\s*(?:بی|ب|b)(?=\s|$|[.,،؟!])/gi,
-      (_, n) => `${SPOKEN_NUM_MAP[n] || n} حفره`
-    );
-    if (s !== holeBefore) autoFixes.push('تبدیل کد B به تعداد حفره');
-
-    // 4. Legacy unit label «شاخه» -> «عدد»
+    // 2. Legacy unit label «شاخه» / «دونه» -> «عدد»
     const unitBefore = s;
-    s = s.replace(/شاخه/g, 'عدد');
-    if (s !== unitBefore) autoFixes.push('تبدیل واحد شاخه به عدد');
+    s = s.replace(/(^|\s)(?:شاخه|دونه)(?=\s|$)/g, '$1عدد');
+    if (s !== unitBefore) autoFixes.push('استانداردسازی واحد به عدد');
 
     return { text: s.replace(/\s+/g, ' ').trim(), autoFixes };
   }
@@ -499,11 +492,14 @@
 
           const code = String(ln.itemCode || ln.code || '').trim();
           const name = String(ln.itemName || ln.name || '').trim();
-          const catalogItem = items.find(
-            (it) =>
-              (code && String(it['کد کالا'] || '').trim() === code) ||
-              (name && normalizeBaseFa(it['نام کالا / خدمات']) === normalizeBaseFa(name))
-          );
+          const catalogItem =
+            (typeof window !== 'undefined' && window.AbanInvoiceMiddleware && window.AbanInvoiceMiddleware.matchCatalogItem)
+              ? window.AbanInvoiceMiddleware.matchCatalogItem(name, items, { code }).best
+              : items.find(
+                  (it) =>
+                    (code && String(it['کد کالا'] || '').trim() === code) ||
+                    (name && normalizeBaseFa(it['نام کالا / خدمات']) === normalizeBaseFa(name))
+                );
 
           if ((code || name) && items.length > 0 && !catalogItem) {
             const suggest = findClosestName(name || code, items.map((it) => String(it['نام کالا / خدمات'] || '')));
@@ -516,7 +512,7 @@
 
           if (catalogItem && unitPrice > 0) {
             const basePrice = Number(
-              String(catalogItem['قیمت پایه (تومان)'] ?? '').replace(/[^\d.]/g, '') || 0
+              toLatinDigits(String(catalogItem['قیمت واحد (تومان)'] ?? catalogItem['قیمت پایه (تومان)'] ?? '')).replace(/[^\d.]/g, '') || 0
             );
             if (basePrice > 0 && (unitPrice >= basePrice * 3 || unitPrice <= basePrice * 0.2)) {
               warnings.push(`قیمت واحد کالای «${name || code}» (${unitPrice.toLocaleString('fa-IR')}) اختلاف غیرعادی با کاتالوگ (${basePrice.toLocaleString('fa-IR')}) دارد.`);
@@ -524,7 +520,7 @@
           }
 
           if (qty > 0 && unitPrice > 0) {
-            const factor = holes > 0 ? qty * holes : qty;
+            const factor = (ln.isPort && holes > 0) ? qty * holes : qty;
             const expected = factor * unitPrice;
             computedSum += expected;
             hasLineCalc = true;

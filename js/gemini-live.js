@@ -47,13 +47,24 @@
   }
 
   function normalizeFa(str) {
+    if (typeof window !== 'undefined' && window.AbanInvoiceMiddleware && window.AbanInvoiceMiddleware.normalizeFa) {
+      return window.AbanInvoiceMiddleware.normalizeFa(str);
+    }
     return toEnglishDigits(str)
-      .replace(/ي/g, 'ی')
+      .replace(/[آأإٱ]/g, 'ا')
+      .replace(/[يىئ]/g, 'ی')
       .replace(/ك/g, 'ک')
+      .replace(/[ةۀ]/g, 'ه')
       .replace(/\u200c/g, ' ')
       .replace(/\s+/g, ' ')
       .trim()
       .toLowerCase();
+  }
+
+  function getMiddleware() {
+    if (typeof window !== 'undefined' && window.AbanInvoiceMiddleware) return window.AbanInvoiceMiddleware;
+    if (typeof globalThis !== 'undefined' && globalThis.AbanInvoiceMiddleware) return globalThis.AbanInvoiceMiddleware;
+    return null;
   }
 
   function parseAmt(v) {
@@ -381,6 +392,16 @@
             description: 'دریافت لیست کامل کالاهای نرخ‌نامه به همراه کد، واحد و قیمت فعلی.'
           },
           {
+            name: 'list_customers',
+            description: 'دریافت لیست زنده مشتریان (کد، نام و مانده بدهی) یا جست‌وجوی هوشمند مشتری با نام/لقب/نام داخل پرانتز.',
+            parameters: {
+              type: 'OBJECT',
+              properties: {
+                query: { type: 'STRING', description: 'عبارت اختیاری برای جست‌وجوی مشتری (مثلاً عابدانی یا مهر اتصال)' }
+              }
+            }
+          },
+          {
             name: 'propose_import_pending_file',
             description: 'پیشنهاد تایید و ثبت ردیف‌های غیرتکراری آخرین فایل آپلودشده در سایت و گوگل‌شیت.'
           }
@@ -413,12 +434,15 @@
           parts: [
             {
               text: [
-                `تو «${assistantName}»، دستیار هوشمند، دقیق و خوش‌برخورد صوتی آبان کلکتور هستی.`,
-                'همیشه به فارسی روان، کوتاه، محاوره‌ای محترمانه و دقیق صحبت کن.',
-                'برای آمار مالی، مانده مشتری، بدهکاران و یادآوری‌ها حتماً از ابزارهای (tools) داده‌شده استفاده کن و هیچ عددی از خودت نساز.',
-                'تو نظارت و دسترسی کامل روی کل سایت آبان کلکتور داری (همه تب‌ها، مشتریان، نرخ‌نامه، تراکنش‌ها، فایل‌های آپلودشده در چت و کارت‌های تایید). هرگز نگو «نمی‌بینم»، «فایل را نمی‌بینم»، «مجوز ندارم» یا «دسترسی ندارم» — برای بررسی فایل آپلودشده یا وضعیت سایت حتماً اول ابزارهای get_last_uploaded_file یا get_site_state را صدا بزن.',
-                'برای هر تغییر حساس در دیتابیس، ابتدا ابزار propose_* را صدا بزن تا کارت تایید با مقادیر قبل و بعد به کاربر نمایش داده شود، سپس خلاصه دقیق قبل و بعد را با صدا بخوان و بپرس «آیا تایید می‌کنید که در دیتابیس ذخیره شود؟».',
-                'فقط پس از شنیدن تایید صریح کاربر (مثل «تایید»، «باشه ذخیره کن»، «آره صفرش کن»)، ابزار confirm_pending_action را صدا بزن. اگر گفت «لغو» یا «بی‌خیال»، ابزار cancel_pending_action را صدا بزن.'
+                `تو «${assistantName}»، دستیار هوشمند صوتی حسابداری «آبان کلکتور» هستی.`,
+                'همیشه به فارسی کوتاه، روان، محاوره‌ای محترمانه و دقیق صحبت کن.',
+                'محصولات رسمی فقط با واحد «عدد» هستند (بدون تعداد حفره): کلکتور، بالاتنه، مغزی، دنباله، تبدیل، درپوش کلکتور.',
+                'هرگز حساب‌وکتاب فاکتور یا مانده را خودت انجام نده و هرگز بدون بررسی list_customers یا get_customer_balance نگو «همچین مشتری نداریم».',
+                'برای صدور فاکتور، نام مشتری و شرح اقلام گفته‌شده را مستقیم به ابزار propose_create_invoice بده تا مغز واسط قیمت‌ها و جمع کل را دقیق حساب کند.',
+                'اگر ابزار وضعیت ambiguous یا needs_info برگرداند، دقیقاً همان یک سوال (nextQuestionFa) را بپرس و حدس نزن.',
+                'اگر ابزار وضعیت pending_confirmation برگرداند، خلاصه دقیق پیش‌نمایش (جمع کل و مانده قبل و بعد) را بخوان و بپرس «آیا تایید می‌کنید ثبت شود؟».',
+                'فقط پس از تایید صریح کاربر («تایید»، «باشه ثبت کن»، «آره») ابزار confirm_pending_action و در صورت لغو، cancel_pending_action را صدا بزن.',
+                'برای بررسی فایل آپلودشده یا وضعیت سایت حتماً از get_last_uploaded_file یا get_site_state استفاده کن و هرگز نگو «نمی‌بینم» یا «دسترسی ندارم».'
               ].join(' ')
             }
           ]
@@ -443,23 +467,111 @@
     return `اطلاعات زنده آبان کلکتور (تاریخ ${today}): تعداد مشتریان ${customers.length}، مجموع مطالبات ${totalReceivables.toLocaleString('fa-IR')} تومان، یادآوری‌های باز ${openReminders}. یک سلام کوتاه فارسی بگو و آماده باش.`;
   }
 
-  function executeLiveTool(name, args = {}, appState = {}) {
+  async function resolveLiveCustomer(queryName, appState = {}, code = '') {
+    const mw = getMiddleware();
+    const cbs = (session && session.callbacks) ? session.callbacks : {};
+    const refreshOpts = {
+      code,
+      refreshFn: cbs.refreshFromSheet || null,
+      getStateFn: cbs.getAppState || null
+    };
+    if (mw && typeof mw.resolveCustomerWithRefresh === 'function') {
+      return mw.resolveCustomerWithRefresh(queryName, appState, refreshOpts);
+    }
     const customers = Array.isArray(appState.customers) ? appState.customers : [];
-    const transactions = Array.isArray(appState.transactions) ? appState.transactions : [];
+    const q = normalizeFa(queryName || '');
+    const found = q ? customers.find((c) => normalizeFa(c['نام مشتری'] || '').includes(q)) : null;
+    return { best: found, ambiguous: false, candidates: found ? [{ customer: found, code: found['کد مشتری'] || '', name: found['نام مشتری'] || '' }] : [], state: appState, refreshedFromSheet: false };
+  }
+
+  async function resolveLiveItem(queryName, appState = {}, code = '') {
+    const mw = getMiddleware();
+    const cbs = (session && session.callbacks) ? session.callbacks : {};
+    const refreshOpts = {
+      code,
+      refreshFn: cbs.refreshFromSheet || null,
+      getStateFn: cbs.getAppState || null
+    };
+    if (mw && typeof mw.resolveItemWithRefresh === 'function') {
+      return mw.resolveItemWithRefresh(queryName, appState, refreshOpts);
+    }
+    const items = Array.isArray(appState.items) ? appState.items : [];
+    const q = normalizeFa(queryName || '');
+    const found = q ? items.find((it) => normalizeFa(it['نام کالا / خدمات'] || '').includes(q) || normalizeFa(it['کد کالا'] || '') === q) : null;
+    return { best: found, ambiguous: false, candidates: found ? [found] : [], state: appState, refreshedFromSheet: false };
+  }
+
+  function buildAmbiguousCustomerResponse(query, candidates = []) {
+    const list = candidates.map((c) => ({
+      code: c.code || c.customer?.['کد مشتری'] || '',
+      name: c.name || c.customer?.['نام مشتری'] || '',
+      balanceToman: parseAmt(c.customer?.['مانده بدهی فعلی (تومان)'])
+    }));
+    const textList = list.map((c, i) => `${i + 1}) ${c.name} (${c.code})`).join(' — ');
+    return {
+      ok: false,
+      status: 'ambiguous',
+      query,
+      candidates: list,
+      nextQuestionFa: `چند مشتری مشابه «${query}» پیدا شد؛ منظورتان کدام است؟ ${textList}`,
+      error: `چند مشتری مشابه «${query}» پیدا شد: ${textList}`
+    };
+  }
+
+  async function executeLiveTool(name, args = {}, appState = {}) {
+    let liveState = appState || {};
+    const customers = Array.isArray(liveState.customers) ? liveState.customers : [];
+    const transactions = Array.isArray(liveState.transactions) ? liveState.transactions : [];
+    const mw = getMiddleware();
 
     if (name === 'get_daily_briefing') {
       const totalReceivables = customers.reduce((s, c) => s + Math.max(0, parseAmt(c['مانده بدهی فعلی (تومان)'])), 0);
       return { ok: true, customerCount: customers.length, transactionCount: transactions.length, totalReceivables };
     }
     if (name === 'get_customer_balance') {
-      const q = normalizeFa(args.customerName || '');
-      const found = q ? customers.find((c) => normalizeFa(c['نام مشتری'] || '').includes(q)) : null;
-      if (!found) return { ok: false, error: `مشتری «${q}» پیدا نشد.` };
-      return { ok: true, customerName: found['نام مشتری'], balanceToman: parseAmt(found['مانده بدهی فعلی (تومان)']) };
+      const rawQ = String(args.customerName || args.customer_name || '').trim();
+      const res = await resolveLiveCustomer(rawQ, liveState);
+      if (res.ambiguous) return buildAmbiguousCustomerResponse(rawQ, res.candidates);
+      if (!res.best) return { ok: false, status: 'not_found', refreshedFromSheet: res.refreshedFromSheet, error: `مشتری «${rawQ}» پیدا نشد.` };
+      const found = res.best;
+      return {
+        ok: true,
+        customerCode: found['کد مشتری'] || '',
+        customerName: found['نام مشتری'],
+        balanceToman: parseAmt(found['مانده بدهی فعلی (تومان)']),
+        refreshedFromSheet: res.refreshedFromSheet
+      };
+    }
+    if (name === 'list_customers') {
+      const rawQ = String(args.query || '').trim();
+      if (rawQ && mw && typeof mw.matchCustomers === 'function') {
+        const res = await resolveLiveCustomer(rawQ, liveState);
+        liveState = res.state || liveState;
+        const matched = (res.candidates || []).map((c) => ({
+          code: c.code || c.customer?.['کد مشتری'] || '',
+          name: c.name || c.customer?.['نام مشتری'] || '',
+          balanceToman: parseAmt(c.customer?.['مانده بدهی فعلی (تومان)'])
+        }));
+        return {
+          ok: true,
+          query: rawQ,
+          ambiguous: Boolean(res.ambiguous),
+          exact: Boolean(res.exact),
+          count: matched.length,
+          customers: matched,
+          refreshedFromSheet: res.refreshedFromSheet
+        };
+      }
+      const list = (liveState.customers || []).map((c) => ({
+        code: c['کد مشتری'] || '',
+        name: c['نام مشتری'] || '',
+        balanceToman: parseAmt(c['مانده بدهی فعلی (تومان)'])
+      }));
+      return { ok: true, count: list.length, customers: list };
     }
     if (name === 'list_top_debtors') {
       const debtors = customers
-        .map((c) => ({ name: c['نام مشتری'] || '—', balanceToman: parseAmt(c['مانده بدهی فعلی (تومان)']) }))
+        .map((c) => ({ code: c['کد مشتری'] || '', name: c['نام مشتری'] || '—', balanceToman: parseAmt(c['مانده بدهی فعلی (تومان)']) }))
         .filter((d) => d.balanceToman > 0)
         .sort((a, b) => b.balanceToman - a.balanceToman)
         .slice(0, 5);
@@ -494,15 +606,17 @@
       }
       return { ok: true, navigatedTo: tab };
     }
-    // --- v14 WRITE PROPOSAL & CONFIRMATION TOOLS ---
+    // --- v14/v16 WRITE PROPOSAL & CONFIRMATION TOOLS ---
     const cbs = (session && session.callbacks) ? session.callbacks : {};
-    const items = Array.isArray(appState.items) ? appState.items : [];
+    const items = Array.isArray(liveState.items) ? liveState.items : [];
     const today = (typeof AbanData !== 'undefined' && AbanData.getTodayJalali) ? AbanData.getTodayJalali() : 'امروز';
 
     if (name === 'propose_settle_customer_debt') {
-      const q = normalizeFa(args.customer_name || args.customerName || '');
-      const found = q ? customers.find((c) => normalizeFa(c['نام مشتری'] || '').includes(q)) : null;
-      if (!found) return { ok: false, error: `مشتری «${args.customer_name || ''}» پیدا نشد.` };
+      const rawQ = String(args.customer_name || args.customerName || '').trim();
+      const res = await resolveLiveCustomer(rawQ, liveState);
+      if (res.ambiguous) return buildAmbiguousCustomerResponse(rawQ, res.candidates);
+      if (!res.best) return { ok: false, status: 'not_found', error: `مشتری «${rawQ}» پیدا نشد.` };
+      const found = res.best;
       const currentDebt = parseAmt(found['مانده بدهی فعلی (تومان)']);
       if (currentDebt <= 0) {
         return { ok: true, status: 'already_settled', message: `بدهی «${found['نام مشتری']}» همین الان صفر است.`, beforeBalance: currentDebt, afterBalance: 0 };
@@ -516,13 +630,14 @@
         prevBalance: currentDebt,
         newBalance: 0,
         date: today,
-        note: String(args.reason || '').trim() || 'تسویه کامل بدهی (صفر کردن مانده) توسط جارویس'
+        note: String(args.reason || '').trim() || 'تسویه کامل بدهی (صفر کردن مانده) توسط عمو حسابدار'
       };
       const staged = cbs.onProposeAction ? cbs.onProposeAction(proposal) : { actionId: 'pending-local' };
       return {
         ok: true,
         status: 'pending_confirmation',
         action_id: staged?.actionId || '',
+        customerCode: found['کد مشتری'] || '',
         customerName: found['نام مشتری'],
         beforeBalanceToman: currentDebt,
         afterBalanceToman: 0,
@@ -531,27 +646,31 @@
     }
 
     if (name === 'propose_record_payment') {
-      const q = normalizeFa(args.customer_name || args.customerName || '');
-      const found = q ? customers.find((c) => normalizeFa(c['نام مشتری'] || '').includes(q)) : null;
-      if (!found) return { ok: false, error: `مشتری «${args.customer_name || ''}» پیدا نشد.` };
+      const rawQ = String(args.customer_name || args.customerName || '').trim();
+      const res = await resolveLiveCustomer(rawQ, liveState);
+      if (res.ambiguous) return buildAmbiguousCustomerResponse(rawQ, res.candidates);
+      if (!res.best) return { ok: false, status: 'not_found', error: `مشتری «${rawQ}» پیدا نشد.` };
+      const found = res.best;
       const amount = parseAmt(args.amount);
-      if (amount <= 0) return { ok: false, error: 'مبلغ واریزی باید بیشتر از صفر باشد.' };
+      if (amount <= 0) return { ok: false, status: 'needs_info', nextQuestionFa: 'مبلغ واریزی چقدر است؟', error: 'مبلغ واریزی باید بیشتر از صفر باشد.' };
       const prevBalance = parseAmt(found['مانده بدهی فعلی (تومان)']);
       const proposal = {
         intent: 'payment',
         customer: found,
+        customerCode: found['کد مشتری'] || '',
         customerName: found['نام مشتری'],
         amount,
         prevBalance,
         newBalance: prevBalance - amount,
         date: String(args.date || '').trim() || today,
-        note: String(args.note || '').trim() || 'واریزی ثبت‌شده توسط جارویس'
+        note: String(args.note || '').trim() || 'واریزی ثبت‌شده توسط عمو حسابدار'
       };
       const staged = cbs.onProposeAction ? cbs.onProposeAction(proposal) : { actionId: 'pending-local' };
       return {
         ok: true,
         status: 'pending_confirmation',
         action_id: staged?.actionId || '',
+        customerCode: found['کد مشتری'] || '',
         customerName: found['نام مشتری'],
         amountToman: amount,
         beforeBalanceToman: prevBalance,
@@ -561,9 +680,88 @@
     }
 
     if (name === 'propose_create_invoice') {
-      const q = normalizeFa(args.customer_name || args.customerName || '');
+      const rawCust = String(args.customer_name || args.customerName || '').trim();
+      if (mw && typeof mw.resolveStructuredInvoice === 'function') {
+        const draft = await mw.resolveStructuredInvoice(
+          {
+            intent: 'invoice',
+            customerCode: String(args.customer_code || args.customerCode || '').trim(),
+            customerName: rawCust,
+            lines: Array.isArray(args.items) ? args.items : null,
+            itemsText: typeof args.items === 'string' ? args.items : '',
+            note: String(args.note || '').trim()
+          },
+          liveState,
+          {
+            refreshFn: cbs.refreshFromSheet || null,
+            getStateFn: cbs.getAppState || null
+          }
+        );
+
+        if (draft.ambiguities.length > 0) {
+          return {
+            ok: false,
+            status: 'ambiguous',
+            ambiguities: draft.ambiguities,
+            candidates: draft.ambiguities[0]?.candidates || [],
+            nextQuestionFa: draft.nextQuestionFa,
+            error: draft.nextQuestionFa
+          };
+        }
+        if (!draft.ok) {
+          return {
+            ok: false,
+            status: 'needs_info',
+            missingFields: draft.missingFields,
+            customer: draft.customer ? { code: draft.customer.code, name: draft.customer.name } : null,
+            items: draft.items.map((l) => ({ code: l.code, name: l.name, qty: l.qty, unit: l.unit, unitPrice: l.unitPrice, lineTotal: l.lineTotal })),
+            nextQuestionFa: draft.nextQuestionFa,
+            error: draft.nextQuestionFa || 'اطلاعات فاکتور کامل نیست.'
+          };
+        }
+
+        const invNo = String(liveState.invoice?.invoiceNumber || '1105');
+        const lineDesc = draft.items
+          .map((l) => `${l.name} (${mw.toPersianDigits(l.qty)} ${l.unit})`)
+          .join(' + ');
+        const fullDesc = `فاکتور #${invNo} | ${lineDesc}${draft.note ? ` | یادداشت: ${draft.note}` : ''}`;
+
+        const proposal = {
+          intent: 'invoice',
+          customer: draft.customer.raw,
+          customerCode: draft.customer.code,
+          customerName: draft.customer.name,
+          customerNameFallback: draft.customer.name,
+          lines: draft.items,
+          subtotal: draft.subtotal,
+          discount: draft.discount,
+          shipping: draft.shipping,
+          totalAmount: draft.total,
+          prevBalance: draft.prevBalance,
+          newBalance: draft.newBalance,
+          date: String(args.date || '').trim() || today,
+          invoiceNumber: invNo,
+          description: fullDesc
+        };
+        const staged = cbs.onProposeAction ? cbs.onProposeAction(proposal) : { actionId: 'pending-local' };
+        return {
+          ok: true,
+          status: 'pending_confirmation',
+          action_id: staged?.actionId || '',
+          customerCode: draft.customer.code,
+          customerName: draft.customer.name,
+          items: draft.items.map((l) => ({ code: l.code, name: l.name, unit: l.unit, qty: l.qty, unitPriceToman: l.unitPrice, lineTotalToman: l.lineTotal })),
+          totalAmountToman: draft.total,
+          beforeBalanceToman: draft.prevBalance,
+          afterBalanceToman: draft.newBalance,
+          previewSummaryFa: draft.previewSummaryFa,
+          message: draft.previewSummaryFa
+        };
+      }
+
+      const q = normalizeFa(rawCust);
       const found = q ? customers.find((c) => normalizeFa(c['نام مشتری'] || '').includes(q)) : null;
-      if (!found) return { ok: false, error: `مشتری «${args.customer_name || ''}» پیدا نشد.` };
+      if (!found) return { ok: false, error: `مشتری «${rawCust}» پیدا نشد.` };
       let parsedItems = [];
       if (Array.isArray(args.items)) {
         parsedItems = args.items;
@@ -584,8 +782,8 @@
         prevBalance,
         newBalance: prevBalance + totalAmount,
         date: String(args.date || '').trim() || today,
-        invoiceNumber: String(appState.invoice?.invoiceNumber || '1105'),
-        description: String(args.note || (typeof args.items === 'string' ? args.items : 'فاکتور فروش توسط جارویس'))
+        invoiceNumber: String(liveState.invoice?.invoiceNumber || '1105'),
+        description: String(args.note || (typeof args.items === 'string' ? args.items : 'فاکتور فروش توسط عمو حسابدار'))
       };
       const staged = cbs.onProposeAction ? cbs.onProposeAction(proposal) : { actionId: 'pending-local' };
       return {
@@ -601,9 +799,18 @@
     }
 
     if (name === 'propose_update_item_price') {
-      const q = normalizeFa(args.item_query || args.itemName || '');
-      const found = q ? items.find((it) => normalizeFa(it['نام کالا / خدمات'] || '').includes(q) || normalizeFa(it['کد کالا'] || '') === q) : null;
-      if (!found) return { ok: false, error: `کالای «${args.item_query || ''}» پیدا نشد.` };
+      const rawQ = String(args.item_query || args.itemName || '').trim();
+      const res = await resolveLiveItem(rawQ, liveState);
+      if (res.ambiguous) {
+        return {
+          ok: false,
+          status: 'ambiguous',
+          candidates: res.candidates.map((it) => ({ code: it['کد کالا'], name: it['نام کالا / خدمات'] })),
+          nextQuestionFa: `چند کالا مشابه «${rawQ}» پیدا شد؛ کدام کالا مد نظرتان است؟`
+        };
+      }
+      if (!res.best) return { ok: false, status: 'not_found', error: `کالای «${rawQ}» پیدا نشد.` };
+      const found = res.best;
       const newPrice = parseAmt(args.new_unit_price);
       if (newPrice <= 0) return { ok: false, error: 'قیمت جدید باید بیشتر از صفر باشد.' };
       const oldPrice = parseAmt(found['قیمت واحد (تومان)']);
@@ -746,10 +953,14 @@
 
     if (name === 'get_recent_transactions') {
       const limit = Math.max(1, Math.min(30, Number(args.limit) || 10));
-      const q = normalizeFa(args.customer_name || '');
-      const filtered = q
-        ? transactions.filter((t) => normalizeFa(t['نام مشتری'] || '').includes(q))
-        : transactions;
+      const rawQ = String(args.customer_name || '').trim();
+      let filtered = transactions;
+      if (rawQ) {
+        const custRes = await resolveLiveCustomer(rawQ, liveState);
+        if (custRes.ambiguous) return buildAmbiguousCustomerResponse(rawQ, custRes.candidates);
+        const targetNorm = custRes.best ? normalizeFa(custRes.best['نام مشتری'] || '') : normalizeFa(rawQ);
+        filtered = transactions.filter((t) => normalizeFa(t['نام مشتری'] || '').includes(targetNorm));
+      }
       const rows = filtered.slice(-limit).reverse().map((t) => ({
         date: toEnglishDigits(t['تاریخ'] || ''),
         customer: t['نام مشتری'] || '',
@@ -996,11 +1207,13 @@
     if (msg.toolCall && Array.isArray(msg.toolCall.functionCalls)) {
       if (session.callbacks.onStateChange) session.callbacks.onStateChange('thinking');
       const appState = session.callbacks.getAppState ? session.callbacks.getAppState() : {};
-      const functionResponses = msg.toolCall.functionCalls.map((fc) => ({
-        id: fc.id,
-        name: fc.name,
-        response: executeLiveTool(fc.name, fc.args || {}, appState)
-      }));
+      const functionResponses = await Promise.all(
+        msg.toolCall.functionCalls.map(async (fc) => ({
+          id: fc.id,
+          name: fc.name,
+          response: await executeLiveTool(fc.name, fc.args || {}, appState)
+        }))
+      );
       if (session.ws && session.ws.readyState === 1) {
         session.ws.send(JSON.stringify({ toolResponse: { functionResponses } }));
       }

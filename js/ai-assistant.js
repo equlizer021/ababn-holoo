@@ -13,7 +13,7 @@
     { label: '☀️ گزارش امروز', mode: 'local', action: 'daily_briefing' },
     { label: '🔍 مغایرت‌گیری', mode: 'local', action: 'audit_ledger' },
     { label: '⏰ یادآوری‌ها', mode: 'local', action: 'list_reminders' },
-    { label: 'استعلام قیمت', mode: 'send', text: 'قیمت کلکتور یک اینچ و یک و یک چهارم اینچ چنده؟' },
+    { label: 'استعلام قیمت', mode: 'send', text: 'قیمت کلکتور و بالاتنه چنده؟' },
     { label: 'ثبت فاکتور جدید', mode: 'prefill', text: 'فاکتور برای ' },
     { label: 'ثبت واریزی', mode: 'prefill', text: 'واریزی مبلغ ' }
   ];
@@ -55,10 +55,15 @@
   }
 
   function normalizeFa(str) {
+    if (typeof window !== 'undefined' && window.AbanInvoiceMiddleware && window.AbanInvoiceMiddleware.normalizeFa) {
+      return window.AbanInvoiceMiddleware.normalizeFa(str);
+    }
     return AbanData.toEnglishDigits(String(str || ''))
-      .replace(/ي/g, 'ی')
+      .replace(/[آأإٱ]/g, 'ا')
+      .replace(/[يىئ]/g, 'ی')
       .replace(/ك/g, 'ک')
-      .replace(/‌/g, ' ')
+      .replace(/[ةۀ]/g, 'ه')
+      .replace(/\u200c/g, ' ')
       .replace(/[^\u0600-\u06FFa-zA-Z0-9\s/-]/g, ' ')
       .replace(/\s+/g, ' ')
       .trim()
@@ -75,93 +80,25 @@
   }
 
   // =========================================================================
-  // FUZZY MATCHERS FOR CUSTOMERS & ITEMS
+  // DETERMINISTIC MATCHERS FOR CUSTOMERS & ITEMS (via AbanInvoiceMiddleware)
   // =========================================================================
   function findBestCustomer(customers, code, name) {
-    if (code) {
-      const cleanCode = AbanData.toEnglishDigits(String(code)).trim().toUpperCase();
-      const byCode = customers.find((c) => String(c['کد مشتری']).toUpperCase() === cleanCode);
-      if (byCode) return byCode;
+    if (typeof window !== 'undefined' && window.AbanInvoiceMiddleware && window.AbanInvoiceMiddleware.matchCustomers) {
+      return window.AbanInvoiceMiddleware.matchCustomers(name, customers, { code }).best;
     }
-    const target = normalizeFa(name);
-    if (!target) return null;
-
-    // Exact or substring match
-    let exact = customers.find((c) => normalizeFa(c['نام مشتری']) === target);
-    if (exact) return exact;
-
-    let sub = customers.find(
-      (c) => normalizeFa(c['نام مشتری']).includes(target) || target.includes(normalizeFa(c['نام مشتری']))
-    );
-    if (sub) return sub;
-
-    // Token overlap score
-    const tokens = target.split(' ').filter((w) => w.length >= 2);
-    let best = null;
-    let bestScore = 0;
-    customers.forEach((c) => {
-      const cNorm = normalizeFa(c['نام مشتری']);
-      let score = 0;
-      tokens.forEach((tok) => {
-        if (cNorm.includes(tok)) score += tok.length;
-      });
-      if (score > bestScore) {
-        bestScore = score;
-        best = c;
-      }
-    });
-
-    return bestScore >= 3 ? best : null;
+    if (typeof window !== 'undefined' && window.AbanBrain && window.AbanBrain.findBestCustomer) {
+      return window.AbanBrain.findBestCustomer(customers, code, name);
+    }
+    return null;
   }
 
   function findBestItem(items, code, name) {
-    if (code) {
-      const cleanCode = AbanData.toEnglishDigits(String(code)).trim().toUpperCase();
-      const byCode = items.find((it) => String(it['کد کالا']).toUpperCase() === cleanCode);
-      if (byCode) return byCode;
+    if (typeof window !== 'undefined' && window.AbanInvoiceMiddleware && window.AbanInvoiceMiddleware.matchCatalogItem) {
+      return window.AbanInvoiceMiddleware.matchCatalogItem(name, items, { code }).best;
     }
     const target = normalizeFa(name);
     if (!target) return null;
-
-    // Special disambiguation for 1" vs 1.25" brass collectors
-    if (target.includes('کلکتور')) {
-      const isQuarter =
-        target.includes('چهارم') ||
-        target.includes('1/4') ||
-        target.includes('1.25') ||
-        target.includes('یک و ربع') ||
-        target.includes('ربع');
-      const matchedCol = items.find((it) => {
-        const n = normalizeFa(it['نام کالا / خدمات']);
-        return isQuarter ? n.includes('کلکتور') && n.includes('چهارم') : n.includes('کلکتور') && !n.includes('چهارم');
-      });
-      if (matchedCol) return matchedCol;
-    }
-
-    let exact = items.find((it) => normalizeFa(it['نام کالا / خدمات']) === target);
-    if (exact) return exact;
-
-    let sub = items.find(
-      (it) => normalizeFa(it['نام کالا / خدمات']).includes(target) || target.includes(normalizeFa(it['نام کالا / خدمات']))
-    );
-    if (sub) return sub;
-
-    const tokens = target.split(' ').filter((w) => w.length >= 2);
-    let best = null;
-    let bestScore = 0;
-    items.forEach((it) => {
-      const iNorm = normalizeFa(it['نام کالا / خدمات']);
-      let score = 0;
-      tokens.forEach((tok) => {
-        if (iNorm.includes(tok)) score += tok.length;
-      });
-      if (score > bestScore) {
-        bestScore = score;
-        best = it;
-      }
-    });
-
-    return bestScore >= 3 ? best : null;
+    return (items || []).find((it) => normalizeFa(it['نام کالا / خدمات']) === target) || null;
   }
 
   // =========================================================================
@@ -384,6 +321,10 @@
   }
 
   function findFuzzyCustomer(rawName, customers = []) {
+    if (typeof window !== 'undefined' && window.AbanInvoiceMiddleware && window.AbanInvoiceMiddleware.matchCustomers) {
+      const res = window.AbanInvoiceMiddleware.matchCustomers(rawName, customers);
+      return res.ambiguous ? null : res.best;
+    }
     const q = normalizeFa(rawName);
     if (!q || q.length < 2) return null;
     let exact = customers.find((c) => normalizeFa(c['نام مشتری']) === q);
@@ -1250,138 +1191,111 @@
   }
 
   // =========================================================================
-  // DETERMINISTIC ACCOUNTING CALCULATOR (NO AI MATH!)
+  // DETERMINISTIC ACCOUNTING CALCULATOR (NO AI MATH! via AbanInvoiceMiddleware)
   // =========================================================================
-  function buildDeterministicPlan(parsed, appState) {
+  function buildPlanFromMiddlewareDraft(draft, appState) {
+    const todayJalali = AbanData.getTodayJalali();
+    const isProforma = draft.intent === 'proforma';
+    const nextInvNumber = appState?.invoice?.invoiceNumber || '1105';
+    const note = String(draft.note || '').trim();
+
+    const lineDescriptions = (draft.items || []).map(
+      (l) => `${l.itemName} (${AbanData.toPersianDigits(l.totalQty)} ${l.unit || 'عدد'})`
+    );
+
+    const fullDescription = `فاکتور #${nextInvNumber} | ${lineDescriptions.join(' + ')}${
+      draft.discount > 0 ? ` | تخفیف: ${AbanData.formatToman(draft.discount)}` : ''
+    }${draft.shipping > 0 ? ` | ارسال: ${AbanData.formatToman(draft.shipping)}` : ''}${
+      note ? ` | یادداشت (${AbanData.toPersianDigits(todayJalali)}): ${note}` : ''
+    }`;
+
+    return {
+      intent: draft.intent,
+      requiresConfirmation: !isProforma,
+      date: todayJalali,
+      invoiceNumber: nextInvNumber,
+      customer: draft.customer ? draft.customer.raw : null,
+      customerName: draft.customer ? draft.customer.name : '',
+      customerCode: draft.customer ? draft.customer.code : '',
+      customerNameFallback: draft.customer ? draft.customer.name : (draft.customerQuery || 'مشتری عمومی'),
+      lines: draft.items,
+      subtotal: draft.subtotal,
+      discount: draft.discount,
+      shipping: draft.shipping,
+      totalAmount: draft.total,
+      prevBalance: draft.prevBalance,
+      newBalance: draft.newBalance,
+      note,
+      description: fullDescription,
+      previewSummaryFa: draft.previewSummaryFa
+    };
+  }
+
+  function formatAmbiguousCustomerError(query, candidates = []) {
+    const list = candidates
+      .map((c, idx) => `${AbanData.toPersianDigits(idx + 1)}) ${c.name || c.customer?.['نام مشتری'] || ''} (${c.code || c.customer?.['کد مشتری'] || ''})`)
+      .join(' — ');
+    return `چند مشتری مشابه «${query}» پیدا شد؛ منظورتان کدام است؟ ${list}`;
+  }
+
+  async function resolveCustomerSmart(appState, code, name) {
+    const mw = window.AbanInvoiceMiddleware;
+    if (mw && typeof mw.resolveCustomerWithRefresh === 'function') {
+      return mw.resolveCustomerWithRefresh(name, appState, { code });
+    }
+    const found = findBestCustomer(appState.customers || [], code, name);
+    return { best: found, ambiguous: false, candidates: [], state: appState, refreshedFromSheet: false };
+  }
+
+  async function resolveItemSmart(appState, code, name) {
+    const mw = window.AbanInvoiceMiddleware;
+    if (mw && typeof mw.resolveItemWithRefresh === 'function') {
+      return mw.resolveItemWithRefresh(name, appState, { code });
+    }
+    const found = findBestItem(appState.items || [], code, name);
+    return { best: found, ambiguous: false, candidates: [], state: appState, refreshedFromSheet: false };
+  }
+
+  async function buildDeterministicPlan(parsed, appState) {
     const intent = String(parsed?.intent || 'query').trim().toLowerCase();
     const todayJalali = AbanData.getTodayJalali(); // YYYY/MM/DD Latin digits, Asia/Tehran
-    const { customers, items } = appState;
+    let liveState = appState || { customers: [], items: [], transactions: [] };
 
-    // 1. INVOICE / PROFORMA
+    // 1. INVOICE / PROFORMA (100% deterministic via AbanInvoiceMiddleware)
     if (intent === 'invoice' || intent === 'proforma') {
-      const isProforma = intent === 'proforma';
-      const customer = findBestCustomer(customers, parsed.customerCode, parsed.customerName);
-
-      if (!isProforma && !customer) {
-        return {
-          error: `مشتری «${parsed.customerName || parsed.customerCode || 'نامشخص'}» در لیست مشتریان یافت نشد. ابتدا مشتری را تعریف کنید یا نام دقیق‌تر را بگویید.`
-        };
-      }
-
-      const rawLines = Array.isArray(parsed.lines) ? parsed.lines : [];
-      if (rawLines.length === 0) {
-        return { error: 'هیچ قلم کالایی در دستور شما تشخیص داده نشد. لطفاً نام کالا و تعداد را مشخص کنید.' };
-      }
-
-      const computedLines = [];
-      for (const rl of rawLines) {
-        const matchedItem = findBestItem(items, rl.itemCode, rl.itemName);
-        if (!matchedItem) {
-          return {
-            error: `کالای «${rl.itemName || rl.itemCode || 'نامشخص'}» در نرخ‌نامه آبان کلکتور پیدا نشد.`
-          };
+      const mw = window.AbanInvoiceMiddleware;
+      if (mw && typeof mw.resolveStructuredInvoice === 'function') {
+        const draft = await mw.resolveStructuredInvoice(
+          {
+            intent,
+            customerCode: parsed.customerCode || '',
+            customerName: parsed.customerName || '',
+            lines: Array.isArray(parsed.lines) ? parsed.lines : null,
+            discount: parsed.discount || 0,
+            shipping: parsed.shipping || 0,
+            note: parsed.note || ''
+          },
+          liveState
+        );
+        if (draft.ambiguities.length > 0) {
+          return { ambiguous: true, candidates: draft.ambiguities[0].candidates, error: draft.nextQuestionFa };
         }
-
-        const unit = matchedItem['واحد'];
-        const isPort = unit === 'حفره';
-        const overridePrice = AbanData.parseAmount(rl.unit_price_override);
-        const unitPrice = overridePrice > 0 ? overridePrice : AbanData.parseAmount(matchedItem['قیمت واحد (تومان)']);
-
-        let branches = 1;
-        let holesPerBranch = 1;
-        let qty = 1;
-        let totalQty = 1;
-        let rowTotal = 0;
-
-        if (isPort) {
-          const parsedBranches = Math.max(0, Number(rl.branches) || 0);
-          const parsedHoles = Math.max(0, Number(rl.holes_per_branch) || 0);
-          const parsedFallbackQty = Math.max(0, Number(rl.qty) || 0);
-
-          if (parsedBranches > 0 && parsedHoles > 0) {
-            branches = parsedBranches;
-            holesPerBranch = parsedHoles;
-          } else if (parsedHoles > 0) {
-            branches = 1;
-            holesPerBranch = parsedHoles;
-          } else if (parsedFallbackQty > 0) {
-            branches = 1;
-            holesPerBranch = parsedFallbackQty;
-          } else {
-            return {
-              error: `برای «${matchedItem['نام کالا / خدمات']}» تعداد (عدد) و تعداد حفره هر عدد مشخص نشده است (مثلاً ۱۰ عدد ۷ حفره).`
-            };
-          }
-          totalQty = branches * holesPerBranch;
-          rowTotal = totalQty * unitPrice;
-        } else {
-          qty = Math.max(0, Number(rl.qty) || Number(rl.branches) || 0);
-          if (qty <= 0) {
-            return { error: `تعداد کالای «${matchedItem['نام کالا / خدمات']}» مشخص نشده است.` };
-          }
-          totalQty = qty;
-          rowTotal = qty * unitPrice;
+        if (!draft.ok) {
+          return { error: draft.nextQuestionFa || 'اطلاعات فاکتور کامل نیست.' };
         }
-
-        computedLines.push({
-          itemCode: matchedItem['کد کالا'],
-          itemName: matchedItem['نام کالا / خدمات'],
-          unit,
-          isPort,
-          branches,
-          holesPerBranch,
-          qty,
-          totalQty,
-          unitPrice,
-          rowTotal
-        });
+        return buildPlanFromMiddlewareDraft(draft, window.AbanApp ? window.AbanApp.getState() : liveState);
       }
-
-      const subtotal = computedLines.reduce((sum, l) => sum + l.rowTotal, 0);
-      const discount = Math.max(0, AbanData.parseAmount(parsed.discount));
-      const shipping = Math.max(0, AbanData.parseAmount(parsed.shipping));
-      const totalAmount = Math.max(0, subtotal - discount + shipping);
-
-      const prevBalance = customer ? AbanData.parseAmount(customer['مانده بدهی فعلی (تومان)']) : 0;
-      const newBalance = isProforma ? prevBalance : prevBalance + totalAmount;
-      const nextInvNumber = appState.invoice?.invoiceNumber || '1105';
-      const note = String(parsed.note || '').trim();
-
-      const lineDescriptions = computedLines.map((l) => {
-        if (l.isPort) {
-          return `${l.itemName} (${AbanData.toPersianDigits(l.branches)} عدد × ${AbanData.toPersianDigits(l.holesPerBranch)} حفره = ${l.totalQty} حفره)`;
-        }
-        return `${l.itemName} (${AbanData.toPersianDigits(l.totalQty)} ${l.unit})`;
-      });
-
-      const fullDescription = `فاکتور #${nextInvNumber} | ${lineDescriptions.join(' + ')}${
-        discount > 0 ? ` | تخفیف: ${AbanData.formatToman(discount)}` : ''
-      }${shipping > 0 ? ` | ارسال: ${AbanData.formatToman(shipping)}` : ''}${
-        note ? ` | یادداشت (${AbanData.toPersianDigits(todayJalali)}): ${note}` : ''
-      }`;
-
-      return {
-        intent,
-        requiresConfirmation: !isProforma,
-        date: todayJalali,
-        invoiceNumber: nextInvNumber,
-        customer,
-        customerNameFallback: customer ? customer['نام مشتری'] : (parsed.customerName || 'مشتری عمومی'),
-        lines: computedLines,
-        subtotal,
-        discount,
-        shipping,
-        totalAmount,
-        prevBalance,
-        newBalance,
-        note,
-        description: fullDescription
-      };
+      return { error: 'مغز واسط فاکتور در دسترس نیست.' };
     }
 
     // 2. PAYMENT (واریزی / دریافت وجه)
     if (intent === 'payment') {
-      const customer = findBestCustomer(customers, parsed.customerCode, parsed.customerName);
+      const custRes = await resolveCustomerSmart(liveState, parsed.customerCode, parsed.customerName);
+      liveState = custRes.state || liveState;
+      if (custRes.ambiguous) {
+        return { ambiguous: true, candidates: custRes.candidates, error: formatAmbiguousCustomerError(parsed.customerName || '', custRes.candidates) };
+      }
+      const customer = custRes.best;
       if (!customer) {
         return {
           error: `مشتری «${parsed.customerName || parsed.customerCode || 'نامشخص'}» جهت ثبت واریزی یافت نشد.`
@@ -1393,7 +1307,7 @@
       }
       const prevBalance = AbanData.parseAmount(customer['مانده بدهی فعلی (تومان)']);
       const newBalance = prevBalance - amount;
-      const note = String(parsed.note || '').trim() || 'واریزی ثبت‌شده از طریق دستیار هوشمند';
+      const note = String(parsed.note || '').trim() || 'واریزی ثبت‌شده از طریق عمو حسابدار';
 
       return {
         intent: 'payment',
@@ -1409,7 +1323,9 @@
 
     // 3. UPDATE ITEM PRICE (تغییر قیمت کالا)
     if (intent === 'update_price') {
-      const item = findBestItem(items, parsed.itemCode, parsed.itemName);
+      const itemRes = await resolveItemSmart(liveState, parsed.itemCode, parsed.itemName);
+      liveState = itemRes.state || liveState;
+      const item = itemRes.best;
       if (!item) {
         return { error: `کالای «${parsed.itemName || parsed.itemCode || 'نامشخص'}» در نرخ‌نامه یافت نشد.` };
       }
@@ -1449,7 +1365,7 @@
     // 5. ADD ITEM (افزودن کالای جدید)
     if (intent === 'add_item') {
       const name = String(parsed.name || '').trim();
-      const unit = parsed.unit === 'حفره' ? 'حفره' : 'عدد';
+      const unit = 'عدد';
       const price = AbanData.parseAmount(parsed.price);
       if (!name || price <= 0) {
         return { error: 'برای افزودن کالای جدید، نام کالا و قیمت واحد (تومان) الزامی است.' };
@@ -1469,7 +1385,11 @@
       return { intent, requiresConfirmation: false };
     }
     if (intent === 'customer_ledger') {
-      const customer = findBestCustomer(customers, parsed.customerCode, parsed.customerName);
+      const custRes = await resolveCustomerSmart(liveState, parsed.customerCode, parsed.customerName);
+      if (custRes.ambiguous) {
+        return { ambiguous: true, candidates: custRes.candidates, error: formatAmbiguousCustomerError(parsed.customerName || '', custRes.candidates) };
+      }
+      const customer = custRes.best;
       if (!customer) {
         return { error: `مشتری «${parsed.customerName || parsed.customerCode || 'نامشخص'}» جهت بررسی سابقه یافت نشد.` };
       }
@@ -1486,27 +1406,20 @@
     }
 
     // 6. READ-ONLY QUERY (استعلام قیمت، مانده حساب، بدهکاران، گزارش کلی)
-    return buildDeterministicQueryReply(parsed, appState, todayJalali);
+    return buildDeterministicQueryReply(parsed, liveState, todayJalali);
   }
 
-  function buildDeterministicQueryReply(parsed, appState, todayJalali) {
+  async function buildDeterministicQueryReply(parsed, appState, todayJalali) {
     const qType = String(parsed?.query_type || 'general').toLowerCase();
-    const { customers, items } = appState;
+    let liveState = appState || { customers: [], items: [], transactions: [] };
+    const { customers, items } = liveState;
 
     if (qType === 'price') {
-      const specific = findBestItem(items, parsed.itemCode, parsed.itemName);
+      const itemRes = await resolveItemSmart(liveState, parsed.itemCode, parsed.itemName);
+      liveState = itemRes.state || liveState;
+      const specific = itemRes.best;
       if (specific && (parsed.itemCode || (parsed.itemName && !normalizeFa(parsed.itemName).includes('همه')))) {
-        const extraCollectors =
-          normalizeFa(parsed.itemName).includes('کلکتور') && !normalizeFa(parsed.itemName).includes('یک اینچ') && !normalizeFa(parsed.itemName).includes('چهارم')
-            ? items.filter((it) => it['واحد'] === 'حفره')
-            : [specific];
-
-        const linesHtml = extraCollectors
-          .map(
-            (it) =>
-              `<div class="ai-kv-row"><span>${escapeHtml(it['نام کالا / خدمات'])} (${escapeHtml(it['کد کالا'])})</span><strong>${AbanData.formatToman(it['قیمت واحد (تومان)'])} / هر ${escapeHtml(it['واحد'])}</strong></div>`
-          )
-          .join('');
+        const linesHtml = `<div class="ai-kv-row"><span>${escapeHtml(specific['نام کالا / خدمات'])} (${escapeHtml(specific['کد کالا'])})</span><strong>${AbanData.formatToman(specific['قیمت واحد (تومان)'])} / هر ${escapeHtml(specific['واحد'] || 'عدد')}</strong></div>`;
         return {
           intent: 'query',
           requiresConfirmation: false,
@@ -1516,10 +1429,10 @@
       }
 
       // Full price list
-      const allHtml = items
+      const allHtml = (liveState.items || [])
         .map(
           (it) =>
-            `<div class="ai-kv-row"><span>${escapeHtml(it['نام کالا / خدمات'])} (${escapeHtml(it['واحد'])})</span><strong>${AbanData.formatToman(it['قیمت واحد (تومان)'])}</strong></div>`
+            `<div class="ai-kv-row"><span>${escapeHtml(it['نام کالا / خدمات'])} (${escapeHtml(it['واحد'] || 'عدد')})</span><strong>${AbanData.formatToman(it['قیمت واحد (تومان)'])}</strong></div>`
         )
         .join('');
       return {
@@ -1531,7 +1444,15 @@
     }
 
     if (qType === 'customer_balance') {
-      const cust = findBestCustomer(customers, parsed.customerCode, parsed.customerName);
+      const custRes = await resolveCustomerSmart(liveState, parsed.customerCode, parsed.customerName);
+      if (custRes.ambiguous) {
+        return {
+          ambiguous: true,
+          candidates: custRes.candidates,
+          error: formatAmbiguousCustomerError(parsed.customerName || '', custRes.candidates)
+        };
+      }
+      const cust = custRes.best;
       if (!cust) {
         return {
           intent: 'query',
@@ -1611,78 +1532,14 @@
   // CHAT RENDERING & CONFIRMATION CARDS
   // =========================================================================
   function normalizePersianColloquial(raw) {
-    let s = String(raw || '').trim();
-    if (!s) return '';
-
-    // 1. Strip Arabic diacritics & normalize Arabic letters to Persian
-    s = s.replace(/[\u064B-\u065F\u0670]/g, '');
-    s = s.replace(/ي/g, 'ی').replace(/ك/g, 'ک').replace(/ة/g, 'ه');
-
-    // 2. Convert Persian/Arabic digits to English for consistent numeric parsing
-    if (window.AbanData && typeof AbanData.toEnglishDigits === 'function') {
-      s = AbanData.toEnglishDigits(s);
+    if (typeof window !== 'undefined' && window.AbanInvoiceMiddleware && window.AbanInvoiceMiddleware.convertSpokenNumbersInText) {
+      let s = window.AbanInvoiceMiddleware.convertSpokenNumbersInText(raw);
+      s = s.replace(/(^|\s)(?:کلکتورک|کلکتر|کالکتور|کلیکتور|کولکتور|کلتور|کلکتو)(?=\s|$)/g, '$1کلکتور');
+      s = s.replace(/پیش\s*فاکتور/g, 'پیش‌فاکتور');
+      s = s.replace(/تومن/g, 'تومان');
+      return s.replace(/\s+/g, ' ').trim();
     }
-
-    // 3. Collapse extra spaces & unify half-spaces
-    s = s.replace(/\u200c+/g, '\u200c').replace(/\s+/g, ' ');
-
-    // 4. Normalize common Whisper/ASR mishearings of «کلکتور» (safe word boundaries)
-    s = s.replace(
-      /(^|[\s،,.])(?:کلکتورک|کلکتر|کالکتور|کلیکتور|کولکتور|کلتور)(?=[\s،,.]|$)/g,
-      '$1کلکتور'
-    );
-
-    // 5. Normalize collector size variants cleanly (keep 1 1/4" distinct from 1")
-    s = s.replace(
-      /یک\s*و\s*(?:یک\s*[\u200c\s]?چهارم|ربع)|1\s*1\/4|1\/4\s*1|1\.25/g,
-      '۱ و ۱/۴'
-    );
-    s = s.replace(/یک\s*اینچ|1\s*اینچ|1\s*"/g, '۱ اینچ');
-    s = s.replace(/۱\s*و\s*۱\/۴\s*اینچ/g, '۱ و ۱/۴ اینچ');
-    s = s.replace(/۱\s*و\s*۱\/۴(?!\s*اینچ)/g, '۱ و ۱/۴ اینچ');
-
-    // 6. Map Persian number words (2..12) cleanly before «بی» (5b, 7b, 10b) or «حفره»
-    const persianHoleWords = {
-      'دوازده': '12',
-      'یازده': '11',
-      'ده': '10',
-      'نه': '9',
-      'هشت': '8',
-      'هفت': '7',
-      'شیش': '6',
-      'شش': '6',
-      'پنچ': '5',
-      'پنج': '5',
-      'چهار': '4',
-      'سه': '3',
-      'دو': '2'
-    };
-
-    const wordPattern = Object.keys(persianHoleWords).join('|');
-    // Spoken "<number> بی" / "<N>b" / "<N>B" -> "<N> حفره (<N>b)" (NOT quantity!)
-    s = s.replace(
-      new RegExp(`(^|[\\s،,.])(${wordPattern})\\s*بی(?=[\\s،,.]|$)`, 'g'),
-      (_, pre, w) => `${pre}${persianHoleWords[w]} حفره (${persianHoleWords[w]}b)`
-    );
-    s = s.replace(
-      /(^|[\s،,.])(1[0-2]|[2-9])\s*(?:بی|b|B)(?=[\s،,.]|$)/g,
-      (_, pre, num) => `${pre}${num} حفره (${num}b)`
-    );
-
-    // Spoken "<word> حفره" -> "<N> حفره"
-    s = s.replace(
-      new RegExp(`(^|[\\s،,.])(${wordPattern})\\s*حفره(?=[\\s،,.]|$)`, 'g'),
-      (_, pre, w) => `${pre}${persianHoleWords[w]} حفره`
-    );
-
-    // 7. Common accounting & quantity phrasing (do not alter hole-count phrases)
-    s = s.replace(/پیش\s*فاکتور/g, 'پیش‌فاکتور');
-    s = s.replace(/تومن/g, 'تومان');
-    s = s.replace(/(یه|یک)\s*دونه|یدونه/g, '1 عدد');
-    s = s.replace(/دونه/g, 'عدد');
-    s = s.replace(/شاخه/g, 'عدد');
-
-    return s.replace(/\s+/g, ' ').trim();
+    return normalizeFa(raw);
   }
 
   function appendUserBubble(text, isVoice = false) {
@@ -2290,10 +2147,81 @@
       }
     }
 
+    let userBubbleRendered = false;
+
+    // Stage 2.5: Deterministic Invoice Middleware (zero LLM guessing / math for invoice commands!)
+    if (typeof window.AbanInvoiceMiddleware !== 'undefined' && window.AbanInvoiceMiddleware.isInvoiceCommand(text)) {
+      aiState.isBusy = true;
+      appendUserBubble(text, fromVoice);
+      userBubbleRendered = true;
+      setOrbState('thinking');
+      const loader = appendLoadingBubble('در حال تطبیق دقیق مشتری، اقلام و محاسبه فاکتور...');
+      try {
+        const currentAppState = window.AbanApp ? window.AbanApp.getState() : appStateEarly;
+        const draft = await window.AbanInvoiceMiddleware.parseInvoiceRequest(text, currentAppState);
+        loader.remove();
+        pushRecentHistory('user', text);
+        syncLiveContext(`[پیام جدید کاربر در چت]: ${text}`);
+
+        if (draft.ambiguities.length > 0) {
+          const msg = draft.nextQuestionFa || 'چند مورد مشابه پیدا شد؛ لطفاً مشخص کنید کدام مد نظرتان است.';
+          appendBotStatusBubble(msg, false);
+          pushRecentHistory('assistant', msg);
+          if (aiState.convoActive) {
+            speakPersian(msg, resumeConversationAfterReply);
+          } else {
+            setOrbState('idle');
+          }
+          return;
+        }
+
+        if (draft.ok) {
+          const freshState = window.AbanApp ? window.AbanApp.getState() : currentAppState;
+          const plan = buildPlanFromMiddlewareDraft(draft, freshState);
+          renderPlanCard(plan, freshState, text);
+          pushRecentHistory('assistant', draft.previewSummaryFa || 'پیش‌نمایش فاکتور آماده شد.');
+          if (typeof AbanBrain !== 'undefined') {
+            const verifiedPlan = AbanBrain.verifyOutput({ text: plan.title || '', plan, appState: freshState });
+            appendBrainReport({
+              input: brainInput,
+              route: 'write_proposal',
+              autoFixes: [...(brainInput.autoFixes || []), ...(verifiedPlan.autoFixes || [])],
+              verification: verifiedPlan
+            });
+          }
+          if (aiState.convoActive) {
+            speakPersian(draft.previewSummaryFa || `پیش‌نمایش فاکتور ${AbanData.formatNumber(plan.totalAmount)} تومانی آماده شد. لطفاً تأیید کنید.`, resumeConversationAfterReply);
+          } else {
+            setOrbState('idle');
+          }
+          return;
+        }
+
+        // If invoice command has a clear single missing field (e.g. customer not found or missing items/qty), ask ONLY that question
+        if (draft.nextQuestionFa && (draft.customer || draft.items.length > 0 || draft.missingFields.some((f) => f.startsWith('customer_not_found:')))) {
+          appendBotStatusBubble(draft.nextQuestionFa, false);
+          pushRecentHistory('assistant', draft.nextQuestionFa);
+          if (aiState.convoActive) {
+            speakPersian(draft.nextQuestionFa, resumeConversationAfterReply);
+          } else {
+            setOrbState('idle');
+          }
+          return;
+        }
+      } catch (mwErr) {
+        loader.remove();
+      } finally {
+        aiState.isBusy = false;
+        if (orbState === 'thinking' && !aiState.isRecording) {
+          setOrbState('idle');
+        }
+      }
+    }
+
     if (!ensureGroqKeyPresent()) return;
 
     aiState.isBusy = true;
-    appendUserBubble(text, fromVoice);
+    if (!userBubbleRendered) appendUserBubble(text, fromVoice);
     setOrbState('thinking');
     const loader = appendLoadingBubble('در حال تحلیل هوشمند دستور و محاسبه دقیق...');
 
@@ -2313,7 +2241,7 @@
 
       loader.remove();
 
-      const plan = buildDeterministicPlan(parsed, appState);
+      const plan = await buildDeterministicPlan(parsed, appState);
       let startedSpeaking = false;
       if (plan.error) {
         appendBotStatusBubble(plan.error, true);
@@ -2686,6 +2614,7 @@
       onProposeAction: (proposal) => stagePendingAction(proposal, 'jarvis-live'),
       onConfirmAction: (actionId) => confirmLatestPendingAction(actionId),
       onCancelAction: (actionId) => cancelLatestPendingAction(actionId),
+      refreshFromSheet: () => (window.AbanApp && window.AbanApp.reloadFromBackend ? window.AbanApp.reloadFromBackend(false) : Promise.resolve()),
       getContextExtras,
       getAppState: () => (window.AbanApp && window.AbanApp.getState ? window.AbanApp.getState() : { customers: [], items: [], transactions: [] })
     });
@@ -2738,9 +2667,9 @@
           <strong id="ai-greeting-title">سلام! ${escapeHtml(getDisplayName())} در خدمت شماست.</strong>
           <div style="margin-top:6px; font-size:0.81rem; color:var(--text-secondary); line-height:1.7;">
             می‌توانید با دکمه میکروفون صحبت کنید یا بنویسید؛ مثلاً:<br/>
-            • «فاکتور برای مهندس رضایی، ۱۰ عدد ۷ حفره کلکتور یک اینچ و ۲۰ عدد درپوش»<br/>
-            • «واریزی ۱۵ میلیون تومان از پخش پارس با شماره پیگیری ۵۵۴۰»<br/>
-            • «قیمت کلکتور یک و یک چهارم اینچ چنده؟»
+            • «یه فاکتور بزن واسه آقای عابدانی ۵ تا کلکتور ۲ تا بالاتنه یه درپوش»<br/>
+            • «واریزی ۱۵ میلیون تومان از مهر اتصال با شماره پیگیری ۵۵۴۰»<br/>
+            • «قیمت کلکتور و بالاتنه چنده؟»
           </div>
         </div>
       </div>
@@ -2881,7 +2810,7 @@
       setTtsEnabled(true);
       ttsWarnedNoPersianVoice = false;
       ttsCloudFallbackNoticed = false;
-      showGroqStatus(
+      setGroqStatus(
         geminiKey && cloudOn
           ? 'در حال پخش صدای آزمایشی از جمینای...'
           : 'در حال تست صدای مرورگر (برای صدای طبیعی ابری، کلید Gemini API را وارد کنید)...',
