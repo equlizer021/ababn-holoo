@@ -256,88 +256,301 @@
     });
   }
 
-  // =====================================================================
-  // 2. BEAUTIFUL VECTOR PERSIAN PDF INVOICE GENERATOR
-  // =====================================================================
-  function buildInvoicePrintHtml(invoice = {}) {
-    const title = invoice.isProforma ? 'پیش‌فاکتور فروش' : 'فاکتور فروش رسمی';
-    const invNo = escapeHtml(invoice.invoiceNo || '—');
-    const date = escapeHtml(invoice.date || '—');
-    const customerName = escapeHtml(invoice.customerName || 'مشتری محترم');
-    const note = escapeHtml(invoice.note || '');
-    const lines = Array.isArray(invoice.lines) ? invoice.lines : [];
-    const totalAmount = parseAmountSafe(invoice.totalAmount);
-    const prevBalance = parseAmountSafe(invoice.previousBalance);
-    const newBalance = Number.isFinite(Number(invoice.newBalance))
-      ? parseAmountSafe(invoice.newBalance)
-      : prevBalance + (invoice.isProforma ? 0 : totalAmount);
+  function toPersianDigits(val) {
+    if (val === null || val === undefined) return '';
+    return String(val).replace(/\d/g, (d) => PERSIAN_DIGITS[Number(d)]);
+  }
 
-    const rowsHtml = lines.map((ln, idx) => {
-      const name = escapeHtml(ln.name || ln.itemName || 'کالا');
-      const qty = Number(ln.qty || 1);
-      const holes = Number(ln.holes || 0);
-      const unitLabel = escapeHtml(ln.unit || 'عدد');
+  function stripCustomerCodeFromName(rawName) {
+    return String(rawName || '')
+      .replace(/\s*[-–—|·]\s*C[-\s]?\d+\b/gi, '')
+      .replace(/\(\s*C[-\s]?\d+\s*\)/gi, '')
+      .replace(/\[\s*C[-\s]?\d+\s*\]/gi, '')
+      .replace(/\bC-\d+\b/gi, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  // =====================================================================
+  // 2. OFFICIAL A4 PERSIAN PDF & PNG INVOICE GENERATOR (NO CUSTOMER CODE)
+  // =====================================================================
+  function normalizeInvoiceForRender(invoice = {}) {
+    const rawNo = String(invoice.invoiceNo || invoice.invoiceNumber || '۱۱۰۳').replace(/^#|^INV-/i, '').trim();
+    const invNoFa = toPersianDigits(rawNo || '۱۱۰۳');
+    const dateFa = toPersianDigits(invoice.date || (window.AbanData ? AbanData.getTodayJalali() : '۱۴۰۵/۱۰/۰۷'));
+    const cleanBuyer = stripCustomerCodeFromName(invoice.customerName || 'مشتری گرامی') || 'مشتری گرامی';
+    const note = String(invoice.note || '').trim();
+    const rawLines = Array.isArray(invoice.lines) ? invoice.lines : [];
+    const lines = rawLines.map((ln, idx) => {
+      const name = String(ln.name || ln.itemName || 'کالا').trim();
+      const qty = Math.max(1, Number(ln.qty ?? ln.totalQty ?? 1) || 1);
       const unitPrice = parseAmountSafe(ln.unitPrice);
-      const lineTotal = parseAmountSafe(ln.lineTotal || (holes > 0 ? qty * holes * unitPrice : qty * unitPrice));
-      const qtyCell = holes > 0
-        ? `${formatFaNum(qty)} ${unitLabel} × ${formatFaNum(holes)} حفره`
-        : `${formatFaNum(qty)} ${unitLabel}`;
-      return `
-        <tr>
-          <td style="text-align:center;">${formatFaNum(idx + 1)}</td>
-          <td>${name}</td>
-          <td style="text-align:center;">${qtyCell}</td>
-          <td style="text-align:left;">${formatFaNum(unitPrice)}</td>
-          <td style="text-align:left;font-weight:700;">${formatFaNum(lineTotal)}</td>
-        </tr>`;
-    }).join('');
+      const lineTotal = parseAmountSafe(ln.lineTotal ?? ln.rowTotal ?? (qty * unitPrice));
+      return {
+        rowNo: idx + 1,
+        name,
+        qty,
+        unit: 'عدد',
+        unitPrice,
+        lineTotal
+      };
+    });
+    const computedSum = lines.reduce((s, l) => s + l.lineTotal, 0);
+    const totalAmount = parseAmountSafe(invoice.totalAmount) || computedSum;
+    return {
+      invNoFa,
+      rawNo: toLatinDigits(rawNo || '1103'),
+      dateFa,
+      cleanBuyer,
+      note,
+      lines,
+      totalAmount,
+      logoSrc: invoice.logoSrc || 'assets/logo.png'
+    };
+  }
+
+  function buildInvoicePrintHtml(invoice = {}) {
+    const d = normalizeInvoiceForRender(invoice);
+    const minRows = Math.max(8, d.lines.length);
+    let rowsHtml = '';
+
+    for (let i = 0; i < minRows; i += 1) {
+      const ln = d.lines[i];
+      if (ln) {
+        rowsHtml += `
+          <tr>
+            <td class="c-center">${toPersianDigits(ln.rowNo)}</td>
+            <td class="c-right c-bold">${escapeHtml(ln.name)}</td>
+            <td class="c-center">${formatFaNum(ln.qty)}</td>
+            <td class="c-center">عدد</td>
+            <td class="c-num">${formatFaNum(ln.unitPrice)}</td>
+            <td class="c-num c-bold">${formatFaNum(ln.lineTotal)}</td>
+          </tr>`;
+      } else {
+        rowsHtml += `
+          <tr class="empty-ruled-row">
+            <td>&nbsp;</td><td></td><td></td><td></td><td></td><td></td>
+          </tr>`;
+      }
+    }
 
     return `
-      <div class="aban-vector-invoice" dir="rtl" style="font-family:'Vazirmatn',Tahoma,sans-serif;color:#0f172a;background:#fff;padding:24px;max-width:794px;margin:0 auto;">
-        <div style="display:flex;justify-content:space-between;align-items:flex-start;border-bottom:2px solid #0d9488;padding-bottom:14px;margin-bottom:16px;">
-          <div>
-            <h1 style="margin:0;font-size:22px;color:#0f766e;">آبان کلکتور</h1>
-            <div style="font-size:12px;color:#475569;margin-top:4px;">تولید و فروش تخصصی کلکتور و تجهیزات برنجی تأسیسات</div>
-          </div>
-          <div style="text-align:left;font-size:13px;line-height:1.9;">
-            <div style="font-weight:800;font-size:15px;color:#0f172a;">${title}</div>
-            <div>شماره: <strong>${invNo}</strong></div>
-            <div>تاریخ: <strong>${date}</strong></div>
-          </div>
-        </div>
-
-        <div style="background:#f1f5f9;border-radius:8px;padding:10px 14px;margin-bottom:14px;font-size:13px;">
-          <strong>طرف حساب / مشتری:</strong> ${customerName}
-        </div>
-
-        <table style="width:100%;border-collapse:collapse;font-size:12.5px;margin-bottom:16px;">
-          <thead>
-            <tr style="background:#0f766e;color:#fff;">
-              <th style="padding:8px;border:1px solid #0f766e;width:44px;">ردیف</th>
-              <th style="padding:8px;border:1px solid #0f766e;text-align:right;">شرح کالا</th>
-              <th style="padding:8px;border:1px solid #0f766e;width:120px;">تعداد</th>
-              <th style="padding:8px;border:1px solid #0f766e;text-align:left;width:120px;">فی واحد (تومان)</th>
-              <th style="padding:8px;border:1px solid #0f766e;text-align:left;width:130px;">جمع کل (تومان)</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${rowsHtml || '<tr><td colspan="5" style="text-align:center;padding:14px;border:1px solid #cbd5e1;">ردیفی ثبت نشده است</td></tr>'}
-          </tbody>
-        </table>
-
-        <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:16px;margin-top:12px;">
-          <div style="flex:1;font-size:12px;color:#475569;line-height:1.7;">
-            ${note ? `<div><strong>توضیحات / پرداخت:</strong> ${note}</div>` : ''}
-          </div>
-          <div style="min-width:260px;border:1px solid #cbd5e1;border-radius:8px;overflow:hidden;font-size:13px;">
-            <div style="display:flex;justify-content:space-between;padding:8px 12px;background:#f0fdfa;font-weight:800;color:#0f766e;">
-              <span>جمع این فاکتور:</span><span>${formatFaNum(totalAmount)} تومان</span>
+      <div class="aban-a4-invoice" dir="rtl">
+        <style>
+          .aban-a4-invoice {
+            position: relative;
+            font-family: 'Vazirmatn', system-ui, Tahoma, sans-serif;
+            font-feature-settings: "rlig" 1, "calt" 1;
+            font-variant-numeric: tabular-nums;
+            color: #0F172A;
+            background: #FFFFFF;
+            max-width: 794px;
+            margin: 0 auto;
+            border: 1px solid #E2E8F0;
+            box-sizing: border-box;
+            overflow: hidden;
+          }
+          .aban-a4-topbar {
+            height: 8px;
+            background: #1F5F7A;
+            width: 100%;
+          }
+          .aban-a4-inner {
+            padding: 28px 32px 34px;
+            position: relative;
+          }
+          .aban-a4-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 16px;
+            margin-bottom: 22px;
+          }
+          .aban-a4-brand {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+          }
+          .aban-a4-brand img {
+            width: 48px;
+            height: 48px;
+            object-fit: contain;
+          }
+          .aban-a4-brand-title {
+            font-size: 22px;
+            font-weight: 800;
+            color: #0F172A;
+            line-height: 1.25;
+            margin: 0;
+          }
+          .aban-a4-brand-sub {
+            font-size: 12px;
+            font-weight: 500;
+            color: #475569;
+            margin-top: 2px;
+          }
+          .aban-a4-meta {
+            text-align: left;
+            font-size: 13px;
+            color: #1E293B;
+            line-height: 1.85;
+          }
+          .aban-a4-buyer {
+            background: #F8FAFC;
+            border: 1px solid #CBD5E1;
+            border-radius: 4px;
+            padding: 11px 16px;
+            margin-bottom: 18px;
+            font-size: 13.5px;
+            font-weight: 600;
+            color: #0F172A;
+          }
+          .aban-a4-table-wrap {
+            position: relative;
+            margin-bottom: 18px;
+          }
+          .aban-a4-watermark {
+            position: absolute;
+            inset: 0;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            pointer-events: none;
+            z-index: 0;
+          }
+          .aban-a4-watermark img {
+            width: 250px;
+            height: 250px;
+            object-fit: contain;
+            opacity: 0.045;
+          }
+          .aban-a4-table {
+            position: relative;
+            z-index: 1;
+            width: 100%;
+            border-collapse: collapse;
+            font-size: 12.5px;
+          }
+          .aban-a4-table th {
+            background: #EFF6F9;
+            color: #0F172A;
+            font-weight: 700;
+            padding: 9px 8px;
+            border: 1px solid #CBD5E1;
+            white-space: nowrap;
+          }
+          .aban-a4-table td {
+            padding: 9px 10px;
+            border: 1px solid #CBD5E1;
+            color: #0F172A;
+            height: 34px;
+          }
+          .aban-a4-table .c-center { text-align: center; }
+          .aban-a4-table .c-right { text-align: right; }
+          .aban-a4-table .c-num { text-align: center; font-variant-numeric: tabular-nums; }
+          .aban-a4-table .c-bold { font-weight: 700; }
+          .aban-a4-footer-row {
+            display: flex;
+            align-items: flex-start;
+            justify-content: space-between;
+            gap: 16px;
+            margin-top: 6px;
+          }
+          .aban-a4-note {
+            font-size: 12px;
+            color: #475569;
+            flex: 1;
+          }
+          .aban-a4-total-box {
+            border: 1.5px solid #1F5F7A;
+            background: #F0F7FA;
+            border-radius: 4px;
+            padding: 10px 18px;
+            font-size: 13.5px;
+            font-weight: 800;
+            color: #0F172A;
+            margin-right: auto;
+            white-space: nowrap;
+          }
+          .aban-a4-total-box span {
+            color: #1F5F7A;
+          }
+          .aban-a4-signatures {
+            display: flex;
+            justify-content: space-around;
+            gap: 32px;
+            margin-top: 44px;
+            padding-top: 8px;
+            text-align: center;
+            font-size: 12.5px;
+            font-weight: 700;
+            color: #1E293B;
+          }
+          .aban-a4-sig-col {
+            width: 200px;
+          }
+          .aban-a4-sig-dots {
+            margin-top: 34px;
+            border-bottom: 1.5px dotted #94A3B8;
+            height: 1px;
+          }
+        </style>
+        <div class="aban-a4-topbar"></div>
+        <div class="aban-a4-inner">
+          <div class="aban-a4-header">
+            <div class="aban-a4-brand">
+              <img src="${escapeHtml(d.logoSrc)}" alt="آبان کلکتور" />
+              <div>
+                <h1 class="aban-a4-brand-title">آبان کلکتور</h1>
+                <div class="aban-a4-brand-sub">تولید و فروش اتصالات و کلکتور برنجی</div>
+              </div>
             </div>
-            <div style="display:flex;justify-content:space-between;padding:7px 12px;border-top:1px solid #e2e8f0;">
-              <span>مانده قبلی:</span><span>${formatFaNum(prevBalance)} تومان</span>
+            <div class="aban-a4-meta">
+              <div>شماره فاکتور: <strong>${escapeHtml(d.invNoFa)}</strong></div>
+              <div>تاریخ: <strong>${escapeHtml(d.dateFa)}</strong></div>
             </div>
-            <div style="display:flex;justify-content:space-between;padding:8px 12px;border-top:1px solid #e2e8f0;font-weight:800;">
-              <span>مانده جدید:</span><span>${formatFaNum(newBalance)} تومان</span>
+          </div>
+
+          <div class="aban-a4-buyer">
+            خریدار: ${escapeHtml(d.cleanBuyer)}
+          </div>
+
+          <div class="aban-a4-table-wrap">
+            <div class="aban-a4-watermark">
+              <img src="${escapeHtml(d.logoSrc)}" alt="" />
+            </div>
+            <table class="aban-a4-table">
+              <thead>
+                <tr>
+                  <th style="width:48px;">ردیف</th>
+                  <th class="c-right">شرح کالا</th>
+                  <th style="width:68px;">تعداد</th>
+                  <th style="width:64px;">واحد</th>
+                  <th style="width:135px;">قیمت واحد (تومان)</th>
+                  <th style="width:145px;">مبلغ کل (تومان)</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${rowsHtml}
+              </tbody>
+            </table>
+          </div>
+
+          <div class="aban-a4-footer-row">
+            <div class="aban-a4-note">${d.note ? `توضیحات: ${escapeHtml(d.note)}` : ''}</div>
+            <div class="aban-a4-total-box">
+              جمع کل قابل پرداخت: <span>${formatFaNum(d.totalAmount)} تومان</span>
+            </div>
+          </div>
+
+          <div class="aban-a4-signatures">
+            <div class="aban-a4-sig-col">
+              <div>مهر و امضای فروشنده</div>
+              <div class="aban-a4-sig-dots"></div>
+            </div>
+            <div class="aban-a4-sig-col">
+              <div>امضای خریدار</div>
+              <div class="aban-a4-sig-dots"></div>
             </div>
           </div>
         </div>
@@ -353,6 +566,240 @@
       setTimeout(() => window.print(), 120);
     }
     return true;
+  }
+
+  function loadImageSafe(src) {
+    return new Promise((resolve) => {
+      if (typeof Image === 'undefined') { resolve(null); return; }
+      const img = new Image();
+      img.crossOrigin = 'anonymous';
+      img.onload = () => resolve(img);
+      img.onerror = () => resolve(null);
+      img.src = src;
+    });
+  }
+
+  async function renderInvoiceToPngBlob(invoice = {}) {
+    if (typeof document === 'undefined') return null;
+    const d = normalizeInvoiceForRender(invoice);
+    const W = 1190;
+    const minRows = Math.max(8, d.lines.length);
+    const rowH = 56;
+    const tableTop = 278;
+    const tableH = 58 + minRows * rowH;
+    const H = Math.max(1520, tableTop + tableH + 310);
+
+    const canvas = document.createElement('canvas');
+    canvas.width = W;
+    canvas.height = H;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+
+    if (document.fonts && document.fonts.ready) {
+      try { await document.fonts.ready; } catch (e) {}
+    }
+    const logoImg = await loadImageSafe(d.logoSrc);
+
+    // White A4 background + top teal bar
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = '#1F5F7A';
+    ctx.fillRect(0, 0, W, 14);
+
+    const padX = 64;
+    const rightX = W - padX;
+    const leftX = padX;
+
+    // Right Brand + Logo
+    if (logoImg) {
+      ctx.drawImage(logoImg, rightX - 78, 52, 78, 78);
+    }
+    ctx.direction = 'rtl';
+    ctx.textAlign = 'right';
+    ctx.fillStyle = '#0F172A';
+    ctx.font = '800 34px Vazirmatn, Tahoma, sans-serif';
+    ctx.fillText('آبان کلکتور', rightX - (logoImg ? 96 : 0), 86);
+    ctx.fillStyle = '#475569';
+    ctx.font = '500 19px Vazirmatn, Tahoma, sans-serif';
+    ctx.fillText('تولید و فروش اتصالات و کلکتور برنجی', rightX - (logoImg ? 96 : 0), 118);
+
+    // Left Invoice Meta
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#1E293B';
+    ctx.font = '600 21px Vazirmatn, Tahoma, sans-serif';
+    ctx.fillText(`شماره فاکتور: ${d.invNoFa}`, leftX, 82);
+    ctx.fillText(`تاریخ: ${d.dateFa}`, leftX, 118);
+
+    // Buyer Box (STRICTLY NO CUSTOMER CODE)
+    const buyerY = 172;
+    const boxW = W - padX * 2;
+    ctx.fillStyle = '#F8FAFC';
+    ctx.fillRect(leftX, buyerY, boxW, 68);
+    ctx.strokeStyle = '#CBD5E1';
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(leftX, buyerY, boxW, 68);
+    ctx.textAlign = 'right';
+    ctx.fillStyle = '#0F172A';
+    ctx.font = '700 22px Vazirmatn, Tahoma, sans-serif';
+    ctx.fillText(`خریدار: ${d.cleanBuyer}`, rightX - 22, buyerY + 42);
+
+    // Center 4.5% Watermark
+    if (logoImg) {
+      ctx.save();
+      ctx.globalAlpha = 0.045;
+      const wmSize = 390;
+      ctx.drawImage(logoImg, (W - wmSize) / 2, tableTop + (tableH - wmSize) / 2, wmSize, wmSize);
+      ctx.restore();
+    }
+
+    // RTL 6-Column Table
+    // Columns from right to left: ردیف (78), شرح کالا (flex), تعداد (110), واحد (100), قیمت واحد (220), مبلغ کل (235)
+    const colWidths = [78, boxW - (78 + 110 + 100 + 220 + 235), 110, 100, 220, 235];
+    const headers = ['ردیف', 'شرح کالا', 'تعداد', 'واحد', 'قیمت واحد (تومان)', 'مبلغ کل (تومان)'];
+
+    // Header background
+    ctx.fillStyle = '#EFF6F9';
+    ctx.fillRect(leftX, tableTop, boxW, 58);
+    ctx.strokeStyle = '#CBD5E1';
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(leftX, tableTop, boxW, tableH);
+
+    // Vertical column lines & header labels
+    let curRight = rightX;
+    ctx.fillStyle = '#0F172A';
+    ctx.font = '700 20px Vazirmatn, Tahoma, sans-serif';
+    for (let c = 0; c < colWidths.length; c += 1) {
+      const cw = colWidths[c];
+      const cellCenter = curRight - cw / 2;
+      if (c === 1) {
+        ctx.textAlign = 'right';
+        ctx.fillText(headers[c], curRight - 18, tableTop + 37);
+      } else {
+        ctx.textAlign = 'center';
+        ctx.fillText(headers[c], cellCenter, tableTop + 37);
+      }
+      curRight -= cw;
+      if (c < colWidths.length - 1) {
+        ctx.beginPath();
+        ctx.moveTo(curRight, tableTop);
+        ctx.lineTo(curRight, tableTop + tableH);
+        ctx.stroke();
+      }
+    }
+
+    // Rows
+    for (let r = 0; r < minRows; r += 1) {
+      const ry = tableTop + 58 + r * rowH;
+      ctx.beginPath();
+      ctx.moveTo(leftX, ry);
+      ctx.lineTo(rightX, ry);
+      ctx.stroke();
+
+      const ln = d.lines[r];
+      if (!ln) continue;
+
+      let rx = rightX;
+      const vals = [
+        toPersianDigits(ln.rowNo),
+        ln.name,
+        formatFaNum(ln.qty),
+        'عدد',
+        formatFaNum(ln.unitPrice),
+        formatFaNum(ln.lineTotal)
+      ];
+      for (let c = 0; c < colWidths.length; c += 1) {
+        const cw = colWidths[c];
+        ctx.fillStyle = '#0F172A';
+        ctx.font = (c === 1 || c === 5) ? '700 20px Vazirmatn, Tahoma, sans-serif' : '500 20px Vazirmatn, Tahoma, sans-serif';
+        if (c === 1) {
+          ctx.textAlign = 'right';
+          ctx.fillText(vals[c], rx - 18, ry + 36);
+        } else {
+          ctx.textAlign = 'center';
+          ctx.fillText(vals[c], rx - cw / 2, ry + 36);
+        }
+        rx -= cw;
+      }
+    }
+
+    // Payable Total Box (Left)
+    const totY = tableTop + tableH + 28;
+    const totText = `جمع کل قابل پرداخت: ${formatFaNum(d.totalAmount)} تومان`;
+    ctx.font = '800 22px Vazirmatn, Tahoma, sans-serif';
+    const totW = Math.max(410, ctx.measureText(totText).width + 54);
+    ctx.fillStyle = '#F0F7FA';
+    ctx.fillRect(leftX, totY, totW, 64);
+    ctx.strokeStyle = '#1F5F7A';
+    ctx.lineWidth = 2.2;
+    ctx.strokeRect(leftX, totY, totW, 64);
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#1F5F7A';
+    ctx.fillText(totText, leftX + totW / 2, totY + 40);
+
+    // Signatures
+    const sigY = totY + 145;
+    ctx.fillStyle = '#1E293B';
+    ctx.font = '700 20px Vazirmatn, Tahoma, sans-serif';
+    ctx.textAlign = 'center';
+    const rightSigX = W * 0.72;
+    const leftSigX = W * 0.28;
+    ctx.fillText('مهر و امضای فروشنده', rightSigX, sigY);
+    ctx.fillText('امضای خریدار', leftSigX, sigY);
+
+    ctx.setLineDash([4, 5]);
+    ctx.strokeStyle = '#94A3B8';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(rightSigX - 130, sigY + 55);
+    ctx.lineTo(rightSigX + 130, sigY + 55);
+    ctx.moveTo(leftSigX - 130, sigY + 55);
+    ctx.lineTo(leftSigX + 130, sigY + 55);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    return new Promise((resolve) => {
+      canvas.toBlob((blob) => resolve(blob), 'image/png', 0.96);
+    });
+  }
+
+  async function shareInvoiceFile(invoice = {}) {
+    const d = normalizeInvoiceForRender(invoice);
+    const blob = await renderInvoiceToPngBlob(invoice);
+    const fileName = `factor-${d.rawNo}.png`;
+
+    if (blob && typeof File !== 'undefined' && typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+      try {
+        const file = new File([blob], fileName, { type: 'image/png' });
+        if (!navigator.canShare || navigator.canShare({ files: [file] })) {
+          await navigator.share({
+            title: `فاکتور ${d.invNoFa} — آبان کلکتور`,
+            text: `فاکتور فروش آبان کلکتور — خریدار: ${d.cleanBuyer} — مبلغ کل: ${formatFaNum(d.totalAmount)} تومان`,
+            files: [file]
+          });
+          return { ok: true, method: 'web_share' };
+        }
+      } catch (err) {
+        if (err && err.name === 'AbortError') {
+          return { ok: false, cancelled: true };
+        }
+      }
+    }
+
+    // Fallback: Direct clean PNG download
+    if (blob && typeof document !== 'undefined') {
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = fileName;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1500);
+      return { ok: true, method: 'download_png' };
+    }
+
+    exportInvoicePdf(invoice);
+    return { ok: true, method: 'print_pdf' };
   }
 
   // =====================================================================
@@ -487,8 +934,12 @@
     extractBluBankWithGemini,
     matchBluBankEntriesToCustomers,
     detectDuplicateEntries,
+    stripCustomerCodeFromName,
+    normalizeInvoiceForRender,
     buildInvoicePrintHtml,
     exportInvoicePdf,
+    renderInvoiceToPngBlob,
+    shareInvoiceFile,
     compressImageDataUrl,
     scanReceiptOrCheckWithGemini,
     buildAttachmentNote,

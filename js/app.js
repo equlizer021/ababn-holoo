@@ -1,108 +1,31 @@
 /**
- * پنل مدیریت و حسابداری آبان کلکتور
- * Main Application Controller (RTL Persian SPA)
+ * آبان کلکتور — منطق اصلی رابط کاربری، سینک گوگل شیت، صدور فاکتور و مدیریت مشتریان/کالاها (v17.0)
  */
-
 (function () {
   'use strict';
 
-  const VIEW_META = {
-    dashboard: {
-      title: 'داشبورد فرماندهی آبان کلکتور',
-      subtitle: 'نمای لحظه‌ای مطالبات، فروش کلکتورهای برنجی و گردش خزانه'
-    },
-    invoice: {
-      title: 'صدور فاکتور و پیش‌فاکتور هوشمند',
-      subtitle: 'محاسبه‌گر تخصصی تعداد و حفره کلکتور برنجی با پیش‌نمایش چاپی رسمی'
-    },
-    deliveries: {
-      title: 'فاکتورهای مشتریان و وضعیت تحویل',
-      subtitle: 'رهگیری لحظه‌ای ارسال سفارش‌ها، ثبت تحویل یک‌کلیکی و چاپ مجدد فاکتورهای رسمی'
-    },
-    customers: {
-      title: 'دفتر کل و مدیریت مشتریان',
-      subtitle: 'پایگاه داده مشتریان، مشاهده ریز فاکتورها، افزودن یادداشت و ثبت دریافتی'
-    },
-    catalog: {
-      title: 'مدیریت نرخ‌نامه و محصولات برنجی',
-      subtitle: 'ویرایش لحظه‌ای قیمت کلکتورها و اتصالات + تعدیل درصدی گروهی'
-    },
-    transactions: {
-      title: 'گردش حساب جامع و خروجی نرم‌افزار هلو',
-      subtitle: 'دفتر روزنامه کل تراکنش‌ها با قابلیت فیلتر پیشرفته و خروجی استاندارد اکسل / CSV'
-    }
-  };
-
-  const PERSIAN_MONTHS = {
-    '01': 'فروردین',
-    '02': 'اردیبهشت',
-    '03': 'خرداد',
-    '04': 'تیر',
-    '05': 'مرداد',
-    '06': 'شهریور',
-    '07': 'مهر',
-    '08': 'آبان',
-    '09': 'آذر',
-    '10': 'دی',
-    '11': 'بهمن',
-    '12': 'اسفند'
-  };
+  const THEME_STORAGE_KEY = 'aban_theme_mode';
 
   const state = {
-    mode: 'demo', // 'live' | 'demo'
-    currentView: 'dashboard',
-    customers: [],
-    transactions: [],
-    items: [],
-
-    // Security PIN buffer
-    pinInput: '',
-
-    // Invoice Builder state
-    invoice: {
-      docType: 'final', // 'final' | 'proforma'
-      selectedCustomerCode: '',
-      invoiceNumber: '1105',
-      date: AbanData.getTodayJalali(),
-      discount: 0,
-      shipping: 0,
-      notes: '',
-      showPrevBalance: true,
-      lines: []
-    },
-
-    // Customer Invoices & Delivery Tracker Filters
-    deliveryFilter: 'all', // 'all' | 'pending' | 'delivered'
-    deliveryCustomerFilter: 'all',
-    deliverySearch: '',
-    justDeliveredTxIdx: null,
-
-    // CRM & Transactions Filters
-    customerFilter: 'all',
+    mode: 'live',
+    activeView: 'dashboard',
+    showAllRecentInvoices: false,
+    dashboardSearch: '',
     customerSearch: '',
-    txSearch: '',
-    txTypeFilter: 'all',
-    txDateFrom: '',
-    txDateTo: '',
-
-    // Active Customer Drawer & Expanded Inline Invoice Details
-    drawerCustomerCode: null,
-    expandedDrawerTxIndices: new Set(),
-    addCustomerReturnToInvoice: false,
-
-    // Reprint Modal Active HTML
-    reprintActiveHtml: null,
-
-    // Chart.js instances
-    charts: {
-      salesFlow: null,
-      collectorCompare: null
-    }
+    customerFilter: 'all',
+    activeCustomerCode: '',
+    customers: [],
+    items: [],
+    transactions: [],
+    invoice: {
+      invoiceNumber: '1105',
+      selectedCustomerCode: '',
+      lines: [],
+      note: ''
+    },
+    pendingModalInvoice: null
   };
 
-  // =========================================================================
-  // UTILITY & TOAST HELPERS
-  // =========================================================================
   function $(id) {
     return document.getElementById(id);
   }
@@ -112,1966 +35,778 @@
       .replace(/&/g, '&amp;')
       .replace(/</g, '&lt;')
       .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;')
-      .replace(/'/g, '&#039;');
+      .replace(/"/g, '&quot;');
   }
 
-  function showToast(message, type = 'success') {
-    const container = $('toast-container');
-    if (!container) return;
+  // =========================================================================
+  // BESPOKE LINE-ART FITTING ICONS FOR THE 6 OFFICIAL PRODUCTS
+  // =========================================================================
+  function getProductSvgIcon(productName) {
+    const n = String(productName || '').trim();
+    if (n === 'کلکتور') {
+      return `<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3" y="9" width="18" height="6" rx="1.5"></rect>
+        <line x1="7" y1="9" x2="7" y2="5"></line>
+        <line x1="12" y1="9" x2="12" y2="5"></line>
+        <line x1="17" y1="9" x2="17" y2="5"></line>
+        <line x1="5.5" y1="5" x2="8.5" y2="5"></line>
+        <line x1="10.5" y1="5" x2="13.5" y2="5"></line>
+        <line x1="15.5" y1="5" x2="18.5" y2="5"></line>
+        <line x1="7" y1="15" x2="7" y2="19"></line>
+        <line x1="12" y1="15" x2="12" y2="19"></line>
+        <line x1="17" y1="15" x2="17" y2="19"></line>
+      </svg>`;
+    }
+    if (n === 'بالاتنه') {
+      return `<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M9 4h6"></path>
+        <path d="M12 4v5"></path>
+        <rect x="9" y="9" width="6" height="5" rx="1"></rect>
+        <path d="M5 14h14v5H5z"></path>
+      </svg>`;
+    }
+    if (n === 'مغزی') {
+      return `<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+        <polygon points="12 4 18 7.5 18 16.5 12 20 6 16.5 6 7.5 12 4"></polygon>
+        <circle cx="12" cy="12" r="3"></circle>
+      </svg>`;
+    }
+    if (n === 'دنباله') {
+      return `<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M7 7h10v4H7z"></path>
+        <path d="M9 11v8h6v-8"></path>
+        <line x1="9" y1="14" x2="15" y2="14"></line>
+        <line x1="9" y1="16.5" x2="15" y2="16.5"></line>
+      </svg>`;
+    }
+    if (n === 'تبدیل') {
+      return `<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M8 5h8v4l3 3v7H5v-7l3-3V5z"></path>
+        <line x1="8" y1="9" x2="16" y2="9"></line>
+        <line x1="5" y1="12" x2="19" y2="12"></line>
+      </svg>`;
+    }
+    // درپوش کلکتور
+    return `<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+      <polygon points="12 3 20 7.5 20 16.5 12 21 4 16.5 4 7.5 12 3"></polygon>
+      <polyline points="4 7.5 12 12 20 7.5"></polyline>
+      <line x1="12" y1="12" x2="12" y2="21"></line>
+    </svg>`;
+  }
 
-    const toast = document.createElement('div');
-    toast.className = `toast toast-${type}`;
+  // =========================================================================
+  // THEME & TOAST HELPERS
+  // =========================================================================
+  function getSavedTheme() {
+    try {
+      return localStorage.getItem(THEME_STORAGE_KEY) === 'dark' ? 'dark' : 'light';
+    } catch (e) {
+      return 'light';
+    }
+  }
 
-    const iconSvg =
-      type === 'error'
-        ? '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#F43F5E" stroke-width="2.3"><circle cx="12" cy="12" r="10"/><line x1="15" y1="9" x2="9" y2="15"/><line x1="9" y1="9" x2="15" y2="15"/></svg>'
-        : type === 'info'
-        ? '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#00E5FF" stroke-width="2.3"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>'
-        : '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#10B981" stroke-width="2.3"><polyline points="20 6 9 17 4 12"/></svg>';
+  function applyTheme(theme) {
+    const isDark = theme === 'dark';
+    if (isDark) {
+      document.documentElement.setAttribute('data-theme', 'dark');
+    } else {
+      document.documentElement.removeAttribute('data-theme');
+    }
+    try {
+      localStorage.setItem(THEME_STORAGE_KEY, isDark ? 'dark' : 'light');
+    } catch (e) {}
 
-    toast.innerHTML = `${iconSvg}<span>${escapeHtml(message)}</span>`;
-    container.appendChild(toast);
+    const moon = document.querySelector('#btn-toggle-theme .icon-moon');
+    const sun = document.querySelector('#btn-toggle-theme .icon-sun');
+    if (moon && sun) {
+      moon.classList.toggle('hidden', isDark);
+      sun.classList.toggle('hidden', !isDark);
+    }
+    const toggle = $('setting-dark-mode-toggle');
+    if (toggle) toggle.checked = isDark;
+  }
 
+  function showToast(message, type = 'info') {
+    const host = $('toast-container');
+    if (!host || !message) return;
+    const div = document.createElement('div');
+    div.className = `toast toast-${type}`;
+    div.textContent = message;
+    host.appendChild(div);
     setTimeout(() => {
-      toast.style.opacity = '0';
-      toast.style.transform = 'translateX(-20px)';
-      toast.style.transition = 'all 0.28s ease';
-      setTimeout(() => toast.remove(), 300);
-    }, 3600);
-  }
-
-  function isPaymentTransaction(typeStr) {
-    const t = String(typeStr || '');
-    return (
-      t.includes('دریافت') ||
-      t.includes('واریز') ||
-      t.includes('تسویه') ||
-      t.includes('بستانکار') ||
-      t.includes('برگشت')
-    );
-  }
-
-  // Animated Counter (0 -> target over 700ms)
-  function animateCounter(el, targetValue, duration = 700) {
-    if (!el) return;
-    const end = Math.max(0, Math.round(Number(targetValue) || 0));
-    const startTime = performance.now();
-
-    function frame(now) {
-      const elapsed = now - startTime;
-      const progress = Math.min(elapsed / duration, 1);
-      const eased = 1 - Math.pow(1 - progress, 3);
-      const current = Math.round(end * eased);
-      el.textContent = AbanData.formatNumber(current, true);
-      if (progress < 1) {
-        requestAnimationFrame(frame);
-      } else {
-        el.textContent = AbanData.formatNumber(end, true);
-      }
-    }
-
-    requestAnimationFrame(frame);
+      div.remove();
+    }, 2800);
   }
 
   // =========================================================================
-  // 1. SECURITY PIN LOCK SCREEN
+  // VIEW NAVIGATION & SECTION ACCENT
   // =========================================================================
-  function renderPinDots(isError = false) {
-    const targetPin = AbanAPI.getConfig().pin || '1405';
-    const dotsContainer = $('pin-dots');
-    if (!dotsContainer) return;
+  function switchView(viewName) {
+    const allowed = ['dashboard', 'invoice', 'customers', 'catalog'];
+    const next = allowed.includes(viewName) ? viewName : 'dashboard';
+    state.activeView = next;
+    document.body.setAttribute('data-section', next);
 
-    dotsContainer.innerHTML = '';
-    const totalDots = Math.max(targetPin.length, 4);
-    for (let i = 0; i < totalDots; i++) {
-      const dot = document.createElement('span');
-      dot.className = 'pin-dot';
-      if (i < state.pinInput.length) dot.classList.add('filled');
-      if (isError) dot.classList.add('error');
-      dotsContainer.appendChild(dot);
-    }
+    document.querySelectorAll('.view-page').forEach((sec) => {
+      sec.classList.toggle('active', sec.id === `view-${next}`);
+    });
+    document.querySelectorAll('.nav-slot[data-view]').forEach((btn) => {
+      btn.classList.toggle('active', btn.getAttribute('data-view') === next);
+    });
+    window.scrollTo({ top: 0, behavior: 'auto' });
   }
 
-  function handlePinDigit(digit) {
-    const lockScreen = $('lock-screen');
-    if (!lockScreen || lockScreen.classList.contains('unlocked')) return;
-
-    const targetPin = AbanAPI.getConfig().pin || '1405';
-    $('lock-error-msg').textContent = '';
-
-    if (state.pinInput.length >= targetPin.length) return;
-    state.pinInput += String(digit);
-    renderPinDots(false);
-
-    if (state.pinInput.length === targetPin.length) {
-      if (state.pinInput === targetPin) {
-        sessionStorage.setItem('aban_portal_unlocked', 'true');
-        setTimeout(() => {
-          lockScreen.classList.add('unlocked');
-          state.pinInput = '';
-          renderPinDots(false);
-        }, 140);
-      } else {
-        renderPinDots(true);
-        $('lock-error-msg').textContent = 'رمز امنیتی اشتباه است. مجدداً تلاش کنید.';
-        const card = $('lock-card');
-        card.classList.remove('shake');
-        void card.offsetWidth;
-        card.classList.add('shake');
-        setTimeout(() => {
-          state.pinInput = '';
-          renderPinDots(false);
-        }, 520);
-      }
-    }
+  function openModal(id) {
+    $(id)?.classList.remove('hidden');
   }
 
-  function initLockScreen() {
-    const lockScreen = $('lock-screen');
-    renderPinDots(false);
-
-    if (sessionStorage.getItem('aban_portal_unlocked') === 'true') {
-      lockScreen.classList.add('unlocked');
-    }
-
-    document.querySelectorAll('.pin-key').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const digit = btn.getAttribute('data-digit');
-        const action = btn.getAttribute('data-action');
-        if (digit !== null) {
-          handlePinDigit(digit);
-        } else if (action === 'clear') {
-          state.pinInput = '';
-          $('lock-error-msg').textContent = '';
-          renderPinDots(false);
-        } else if (action === 'backspace') {
-          state.pinInput = state.pinInput.slice(0, -1);
-          $('lock-error-msg').textContent = '';
-          renderPinDots(false);
-        }
-      });
-    });
-
-    document.addEventListener('keydown', (e) => {
-      if (lockScreen.classList.contains('unlocked')) return;
-      const engKey = AbanData.toEnglishDigits(e.key);
-      if (/^[0-9]$/.test(engKey)) {
-        e.preventDefault();
-        handlePinDigit(engKey);
-      } else if (e.key === 'Backspace') {
-        e.preventDefault();
-        state.pinInput = state.pinInput.slice(0, -1);
-        renderPinDots(false);
-      } else if (e.key === 'Escape') {
-        state.pinInput = '';
-        renderPinDots(false);
-      }
-    });
-
-    const handleLockApp = () => {
-      sessionStorage.removeItem('aban_portal_unlocked');
-      state.pinInput = '';
-      $('lock-error-msg').textContent = '';
-      renderPinDots(false);
-      lockScreen.classList.remove('unlocked');
-      showToast('پنل با موفقیت قفل شد', 'info');
-    };
-    $('btn-lock-app')?.addEventListener('click', handleLockApp);
-    $('mobile-lock-trigger')?.addEventListener('click', handleLockApp);
-  }
-
-  // =========================================================================
-  // 2. NAVIGATION & SLIDING ACTIVE INDICATOR PILL
-  // =========================================================================
-  function updateSidebarPill() {
-    const sidebar = $('sidebar');
-    if (!sidebar || sidebar.offsetParent === null || window.innerWidth <= 1024) return;
-    const activeBtn = document.querySelector('#desktop-nav .nav-btn.active');
-    const pill = $('nav-active-pill');
-    if (!activeBtn || !pill || activeBtn.offsetHeight === 0) return;
-    pill.style.transform = `translateY(${activeBtn.offsetTop}px)`;
-    pill.style.height = `${activeBtn.offsetHeight}px`;
-  }
-
-  function switchView(viewId) {
-    if (!VIEW_META[viewId]) return;
-    state.currentView = viewId;
-
-    document.querySelectorAll('#desktop-nav .nav-btn').forEach((btn) => {
-      btn.classList.toggle('active', btn.getAttribute('data-view') === viewId);
-    });
-
-    document.querySelectorAll('#mobile-nav .mobile-nav-btn').forEach((btn) => {
-      btn.classList.toggle('active', btn.getAttribute('data-view') === viewId);
-    });
-
-    updateSidebarPill();
-
-    $('current-view-title').textContent = VIEW_META[viewId].title;
-    $('current-view-subtitle').textContent = VIEW_META[viewId].subtitle;
-
-    document.querySelectorAll('.view-section').forEach((sec) => {
-      sec.classList.toggle('active', sec.id === `view-${viewId}`);
-    });
-
-    if (window.innerWidth <= 1024) {
-      window.scrollTo(0, 0);
-    }
-
-    if (viewId === 'dashboard') {
-      renderDashboard();
-    } else if (viewId === 'invoice') {
-      renderInvoiceBuilder();
-    } else if (viewId === 'deliveries') {
-      renderDeliveriesView();
-    } else if (viewId === 'customers') {
-      renderCustomersTable();
-    } else if (viewId === 'catalog') {
-      renderCatalogCards();
-    } else if (viewId === 'transactions') {
-      renderTransactionsTable();
+  function closeModal(id) {
+    $(id)?.classList.add('hidden');
+    if (id === 'pdf-preview-modal') {
+      state.pendingModalInvoice = null;
     }
   }
 
   // =========================================================================
-  // 3. DATA LOADING & CONNECTION STATUS
+  // DATA SYNC & INVOICE NUMBERING
   // =========================================================================
   function updateConnectionUI(mode) {
-    if (mode !== 'live' && mode !== 'demo') return;
-    state.mode = mode;
-    const banner = $('demo-banner');
+    state.mode = mode === 'demo' ? 'demo' : 'live';
     const dot = $('conn-status-dot');
-    const label = $('conn-status-label');
+    const lbl = $('conn-status-label');
+    const sDot = $('settings-sync-dot');
+    const sTxt = $('settings-sync-text');
 
-    if (mode === 'demo') {
-      banner.classList.remove('hidden');
-      document.body.classList.add('has-demo-banner');
-      dot.classList.add('demo');
-      label.textContent = 'حالت نمایشی (دمو)';
+    if (state.mode === 'live') {
+      dot?.classList.remove('demo', 'syncing');
+      sDot?.classList.remove('demo');
+      if (lbl) lbl.textContent = 'سینک‌شده';
+      if (sTxt) sTxt.textContent = 'متصل · آخرین سینک: همین الان';
     } else {
-      banner.classList.add('hidden');
-      document.body.classList.remove('has-demo-banner');
-      dot.classList.remove('demo');
-      label.textContent = 'متصل به گوگل شیت';
+      dot?.classList.add('demo');
+      dot?.classList.remove('syncing');
+      sDot?.classList.add('demo');
+      if (lbl) lbl.textContent = 'حالت نمایشی';
+      if (sTxt) sTxt.textContent = 'حالت نمایشی محلی · آماده اتصال به شیت';
     }
-    setTimeout(updateSidebarPill, 50);
   }
 
   function computeNextInvoiceNumber() {
-    let maxInv = 1100;
-    state.transactions.forEach((tx) => {
-      const desc = AbanData.toEnglishDigits(tx['توضیحات / شماره پیگیری'] || '');
-      const match = desc.match(/#(\d{3,6})/);
-      if (match) {
-        maxInv = Math.max(maxInv, Number(match[1]));
+    let maxNo = 1020;
+    for (const tx of state.transactions) {
+      if (!AbanData.isInvoiceTransaction(tx)) continue;
+      const desc = AbanData.toEnglishDigits(String(tx['توضیحات / شماره پیگیری'] || ''));
+      const m = desc.match(/(?:#|فاکتور\s*#?)(\d{3,6})/);
+      if (m) {
+        maxNo = Math.max(maxNo, Number(m[1]));
       }
-    });
-    state.invoice.invoiceNumber = String(maxInv + 1);
-    const invInput = $('invoice-number-input');
-    if (invInput) invInput.value = state.invoice.invoiceNumber;
+    }
+    state.invoice.invoiceNumber = String(maxNo + 1);
+    const lbl = $('invoice-number-label');
+    if (lbl) lbl.textContent = AbanData.toPersianDigits(state.invoice.invoiceNumber);
   }
 
-  async function loadAllData(showNotification = false) {
-    const skeleton = $('skeleton-loader');
-    if (skeleton) skeleton.classList.add('loading');
+  async function loadAllData(showNotif = false) {
+    $('conn-status-dot')?.classList.add('syncing');
+    if ($('conn-status-label')) $('conn-status-label').textContent = 'در حال سینک...';
 
     try {
       const res = await AbanAPI.getAll();
-      state.customers = res.customers || [];
+      state.customers = Array.isArray(res.customers) ? res.customers : [];
+      state.items = AbanData.getOfficialCatalogItems(res.items || []);
       state.transactions = (res.transactions || []).map((t, i) => ({
         ...t,
         _rowIndex: typeof t._rowIndex === 'number' ? t._rowIndex : i
       }));
-      state.items = res.items || [];
 
       updateConnectionUI(res.mode);
       computeNextInvoiceNumber();
 
+      // Ensure at least 1 default item in invoice builder on first boot if empty
       if (state.invoice.lines.length === 0 && state.items.length > 0) {
-        addDefaultInvoiceLine();
-      }
-
-      if (!state.invoice.selectedCustomerCode && state.customers.length > 0) {
-        selectInvoiceCustomer(state.customers[0]['کد مشتری']);
+        state.invoice.lines.push({
+          itemCode: state.items[0]['کد کالا'],
+          itemName: state.items[0]['نام کالا / خدمات'],
+          unit: 'عدد',
+          unitPrice: AbanData.parseAmount(state.items[0]['قیمت واحد (تومان)']),
+          qty: 1
+        });
       }
 
       renderAllViews();
 
-      if (showNotification) {
-        if (res.mode === 'live') {
-          showToast('اطلاعات با موفقیت از گوگل شیت همگام‌سازی شد', 'success');
-        } else {
-          showToast('حالت نمایشی فعال است (نمونه داده‌های آبان کلکتور)', 'info');
-        }
+      if (showNotif) {
+        showToast(
+          res.mode === 'live' ? 'همگام‌سازی با گوگل شیت انجام شد' : 'حالت نمایشی فعال است',
+          res.mode === 'live' ? 'success' : 'info'
+        );
       }
-    } finally {
-      if (skeleton) skeleton.classList.remove('loading');
-    }
-  }
-
-  function renderAllViews() {
-    renderDashboard();
-    renderInvoiceBuilder();
-    renderDeliveriesView();
-    renderCustomersTable();
-    renderCatalogCards();
-    renderTransactionsTable();
-    if (state.drawerCustomerCode) {
-      renderCustomerDrawer(state.drawerCustomerCode);
+    } catch (err) {
+      updateConnectionUI('demo');
+      if (showNotif) showToast('خطا در ارتباط با شیت', 'error');
     }
   }
 
   // =========================================================================
-  // 4. MODULE 1: EXECUTIVE DASHBOARD & CHARTS
+  // VIEW 1: DASHBOARD RENDERER
   // =========================================================================
-  function analyzeCollectorPortsFromTransactions() {
-    let ports1Inch = 0;
-    let ports125Inch = 0;
+  function getInvoiceBadgeStatus(tx) {
+    const custName = String(tx['نام مشتری'] || '').trim();
+    const cust = state.customers.find((c) => c['نام مشتری'] === custName);
+    const custDebt = cust ? AbanData.parseAmount(cust['مانده بدهی فعلی (تومان)']) : AbanData.parseAmount(tx['مانده جدید']);
+    const deliv = AbanData.parseDeliveryStatus(tx);
 
-    state.transactions.forEach((tx) => {
-      if (isPaymentTransaction(tx['نوع تراکنش'])) return;
-      const rawDesc = AbanData.toEnglishDigits(tx['توضیحات / شماره پیگیری'] || '');
-
-      const segments = rawDesc.split(/[|،+,]/);
-      segments.forEach((seg) => {
-        if (seg.includes('یادداشت')) return;
-        const equalMatch = seg.match(/=\s*(\d+)\s*حفره/);
-        const directMatch = seg.match(/(\d+)\s*حفره/);
-        let ports = 0;
-        if (equalMatch) {
-          ports = Number(equalMatch[1]);
-        } else if (directMatch) {
-          ports = Number(directMatch[1]);
-        }
-        if (ports > 0) {
-          if (seg.includes('چهارم') || seg.includes('1/4') || seg.includes('1.25') || seg.includes('۱¼')) {
-            ports125Inch += ports;
-          } else {
-            ports1Inch += ports;
-          }
-        }
-      });
-    });
-
-    if (ports1Inch === 0 && ports125Inch === 0 && state.transactions.length > 0) {
-      ports1Inch = 420;
-      ports125Inch = 260;
+    if (custDebt <= 0) {
+      return { cls: 'paid', text: 'پرداخت شده' };
     }
-
-    return {
-      ports1Inch,
-      ports125Inch,
-      totalPorts: ports1Inch + ports125Inch
-    };
+    if (!deliv.delivered && String(tx['توضیحات / شماره پیگیری'] || '').includes('انتظار')) {
+      return { cls: 'pending', text: 'در انتظار' };
+    }
+    if (custDebt > 0) {
+      return { cls: 'warn', text: 'بدهکار' };
+    }
+    return { cls: 'pending', text: 'در انتظار' };
   }
 
   function renderDashboard() {
-    const totalReceivables = state.customers.reduce((sum, c) => {
-      const debt = AbanData.parseAmount(c['مانده بدهی فعلی (تومان)']);
-      return debt > 0 ? sum + debt : sum;
-    }, 0);
+    const today = AbanData.getTodayJalali();
+    const currentMonthPrefix = today.slice(0, 7); // YYYY/MM
+    const invoiceTxs = state.transactions.filter((t) => AbanData.isInvoiceTransaction(t));
 
-    const debtorCount = state.customers.filter(
-      (c) => AbanData.parseAmount(c['مانده بدهی فعلی (تومان)']) > 0
-    ).length;
+    // Today's sales (or latest active date in demo mode if today has 0)
+    let targetDate = today;
+    let todayInvoices = invoiceTxs.filter((t) => AbanData.toEnglishDigits(t['تاریخ'] || '') === today);
+    if (todayInvoices.length === 0 && state.mode === 'demo' && invoiceTxs.length > 0) {
+      targetDate = AbanData.toEnglishDigits(invoiceTxs[invoiceTxs.length - 1]['تاریخ'] || today);
+      todayInvoices = invoiceTxs.filter((t) => AbanData.toEnglishDigits(t['تاریخ'] || '') === targetDate);
+    }
+    const todaySales = todayInvoices.reduce((s, t) => s + AbanData.parseAmount(t['مبلغ (تومان)']), 0);
 
-    const invoiceTxs = state.transactions.filter(
-      (t) => !isPaymentTransaction(t['نوع تراکنش']) && t['نوع تراکنش'] !== 'مانده اول دوره'
-    );
-    const totalSales = invoiceTxs.reduce((sum, t) => sum + AbanData.parseAmount(t['مبلغ (تومان)']), 0);
+    // Debtors total & count
+    const debtors = state.customers.filter((c) => AbanData.parseAmount(c['مانده بدهی فعلی (تومان)']) > 0);
+    const totalDebt = debtors.reduce((s, c) => s + AbanData.parseAmount(c['مانده بدهی فعلی (تومان)']), 0);
 
-    const { ports1Inch, ports125Inch, totalPorts } = analyzeCollectorPortsFromTransactions();
-    const activeCustomers = state.customers.length;
-
-    animateCounter($('kpi-receivables'), totalReceivables, 700);
-    animateCounter($('kpi-sales'), totalSales, 700);
-    animateCounter($('kpi-ports'), totalPorts, 700);
-    animateCounter($('kpi-customers'), activeCustomers, 700);
-
-    $('kpi-receivables-sub').textContent = `از مجموع ${AbanData.toPersianDigits(debtorCount)} مشتری دارای مانده بدهکار`;
-    $('kpi-sales-sub').textContent = `طی ${AbanData.toPersianDigits(invoiceTxs.length)} فاکتور فروش ثبت‌شده`;
-    $('kpi-ports-sub').textContent = `۱ اینچ: ${AbanData.formatNumber(ports1Inch)} | ۱¼ اینچ: ${AbanData.formatNumber(ports125Inch)} حفره`;
-    $('kpi-customers-sub').textContent = `${AbanData.toPersianDigits(activeCustomers - debtorCount)} مشتری تسویه کامل`;
-
-    const topDebtors = [...state.customers]
-      .sort(
-        (a, b) =>
-          AbanData.parseAmount(b['مانده بدهی فعلی (تومان)']) -
-          AbanData.parseAmount(a['مانده بدهی فعلی (تومان)'])
-      )
-      .slice(0, 5);
-
-    const debtorsEl = $('top-debtors-list');
-    if (topDebtors.length === 0) {
-      debtorsEl.innerHTML = `<div style="color:var(--text-muted);text-align:center;padding:24px;">مشتری بدهکاری ثبت نشده است</div>`;
-    } else {
-      debtorsEl.innerHTML = topDebtors
-        .map((c, idx) => {
-          const debt = AbanData.parseAmount(c['مانده بدهی فعلی (تومان)']);
-          const badgeClass = debt > 0 ? 'badge-rose' : 'badge-emerald';
-          const debtText = debt > 0 ? AbanData.formatToman(debt) : 'تسویه شده';
-          return `
-            <div class="list-item-row clickable" data-open-customer="${escapeHtml(c['کد مشتری'])}">
-              <div class="row-main">
-                <span class="rank-circle">${AbanData.toPersianDigits(idx + 1)}</span>
-                <div style="min-width:0;">
-                  <div class="row-title">${escapeHtml(c['نام مشتری'])}</div>
-                  <div class="row-meta">${escapeHtml(c['کد مشتری'])} • آخرین گردش: ${AbanData.toPersianDigits(c['تاریخ آخرین تراکنش'])}</div>
-                </div>
-              </div>
-              <div class="row-end">
-                <span class="badge ${badgeClass}">${debtText}</span>
-              </div>
-            </div>
-          `;
-        })
-        .join('');
+    // Monthly invoice count
+    let monthInvoices = invoiceTxs.filter((t) => AbanData.toEnglishDigits(t['تاریخ'] || '').startsWith(currentMonthPrefix));
+    if (monthInvoices.length === 0 && state.mode === 'demo') {
+      monthInvoices = invoiceTxs;
     }
 
-    const latestTxs = [...state.transactions].slice(-5).reverse();
-    const latestEl = $('latest-transactions-list');
-    if (latestTxs.length === 0) {
-      latestEl.innerHTML = `<div style="color:var(--text-muted);text-align:center;padding:24px;">تراکنشی ثبت نشده است</div>`;
-    } else {
-      latestEl.innerHTML = latestTxs
-        .map((tx) => {
-          const isPay = isPaymentTransaction(tx['نوع تراکنش']);
-          const badgeClass = isPay ? 'badge-emerald' : 'badge-brass';
-          const sign = isPay ? '−' : '+';
-          const matchedCustomer = state.customers.find((c) => c['نام مشتری'] === tx['نام مشتری']);
-          const custAttr = matchedCustomer ? `data-open-customer="${escapeHtml(matchedCustomer['کد مشتری'])}"` : '';
-          const { cleanSummary } = AbanData.parseCleanDescriptionAndNotes(tx['توضیحات / شماره پیگیری']);
+    if ($('kpi-today-sales')) $('kpi-today-sales').textContent = AbanData.formatToman(todaySales);
+    if ($('kpi-today-sales-sub')) $('kpi-today-sales-sub').textContent = `${AbanData.toPersianDigits(todayInvoices.length)} فاکتور صادر شده`;
+    if ($('kpi-debtors-total')) $('kpi-debtors-total').textContent = AbanData.formatToman(totalDebt);
+    if ($('kpi-debtors-count')) $('kpi-debtors-count').textContent = `${AbanData.toPersianDigits(debtors.length)} مشتری بدهکار`;
+    if ($('kpi-invoices-count')) $('kpi-invoices-count').textContent = `${AbanData.toPersianDigits(monthInvoices.length)} فاکتور`;
 
-          return `
-            <div class="list-item-row ${matchedCustomer ? 'clickable' : ''}" ${custAttr}>
-              <div class="row-main">
-                <span class="badge ${badgeClass}">${escapeHtml(tx['نوع تراکنش'])}</span>
-                <div style="min-width:0;">
-                  <div class="row-title">${escapeHtml(tx['نام مشتری'])}</div>
-                  <div class="row-meta">${AbanData.toPersianDigits(tx['تاریخ'])} • ${escapeHtml(cleanSummary)}</div>
-                </div>
-              </div>
-              <div class="row-end" style="font-weight:800; color:${isPay ? 'var(--emerald)' : 'var(--brass-bright)'};">
-                ${sign} ${AbanData.formatToman(tx['مبلغ (تومان)'])}
-              </div>
-            </div>
-          `;
-        })
-        .join('');
-    }
+    // Recent Invoices List
+    const listEl = $('recent-invoices-list');
+    if (!listEl) return;
 
-    document.querySelectorAll('#view-dashboard [data-open-customer]').forEach((row) => {
-      row.addEventListener('click', () => {
-        openCustomerDrawer(row.getAttribute('data-open-customer'));
+    const q = window.AbanInvoiceMiddleware
+      ? AbanInvoiceMiddleware.normalizeFa(state.dashboardSearch)
+      : state.dashboardSearch.trim().toLowerCase();
+
+    let filtered = [...invoiceTxs].reverse();
+    if (q) {
+      filtered = filtered.filter((tx, idx) => {
+        const code = AbanData.extractInvoiceCode(tx, idx);
+        const hay = `${code} ${tx['نام مشتری'] || ''} ${tx['توضیحات / شماره پیگیری'] || ''} ${tx['تاریخ'] || ''}`;
+        const normHay = window.AbanInvoiceMiddleware ? AbanInvoiceMiddleware.normalizeFa(hay) : hay.toLowerCase();
+        return normHay.includes(q);
       });
-    });
+    }
 
-    renderDashboardCharts(ports1Inch, ports125Inch);
-  }
+    const limit = state.showAllRecentInvoices ? 50 : 7;
+    const shown = filtered.slice(0, limit);
+    const toggleBtn = $('btn-show-all-invoices');
+    if (toggleBtn) {
+      toggleBtn.textContent = state.showAllRecentInvoices ? 'نمایش کمتر' : 'مشاهده همه';
+    }
 
-  function renderDashboardCharts(ports1Inch, ports125Inch) {
-    if (typeof window.Chart === 'undefined') {
-      setTimeout(() => renderDashboardCharts(ports1Inch, ports125Inch), 250);
+    if (shown.length === 0) {
+      listEl.innerHTML = `<div class="empty-state-box">فاکتوری مطابق جستجو یافت نشد.</div>`;
       return;
     }
 
-    Chart.defaults.font.family = "'Vazirmatn', sans-serif";
-    Chart.defaults.color = '#9AA5B8';
-
-    const monthBuckets = {};
-    state.transactions.forEach((tx) => {
-      const dateStr = AbanData.toEnglishDigits(tx['تاریخ'] || '');
-      const parts = dateStr.split('/');
-      const monthKey = parts.length >= 2 ? `${parts[0]}/${parts[1].padStart(2, '0')}` : '1405/09';
-      if (!monthBuckets[monthKey]) {
-        monthBuckets[monthKey] = { sales: 0, payments: 0 };
-      }
-      const amtMillion = AbanData.parseAmount(tx['مبلغ (تومان)']) / 1000000;
-      if (isPaymentTransaction(tx['نوع تراکنش'])) {
-        monthBuckets[monthKey].payments += amtMillion;
-      } else if (tx['نوع تراکنش'] !== 'مانده اول دوره') {
-        monthBuckets[monthKey].sales += amtMillion;
-      }
-    });
-
-    const sortedMonths = Object.keys(monthBuckets).sort().slice(-6);
-    const monthLabels = sortedMonths.map((mk) => {
-      const m = mk.split('/')[1];
-      return PERSIAN_MONTHS[m] || AbanData.toPersianDigits(mk);
-    });
-    const salesData = sortedMonths.map((mk) => Number(monthBuckets[mk].sales.toFixed(2)));
-    const paymentData = sortedMonths.map((mk) => Number(monthBuckets[mk].payments.toFixed(2)));
-
-    const salesCtx = $('salesFlowChart');
-    if (salesCtx) {
-      if (state.charts.salesFlow) state.charts.salesFlow.destroy();
-      state.charts.salesFlow = new Chart(salesCtx, {
-        type: 'bar',
-        data: {
-          labels: monthLabels,
-          datasets: [
-            {
-              label: 'فروش فاکتور شده (میلیون تومان)',
-              data: salesData,
-              backgroundColor: 'rgba(212, 175, 55, 0.78)',
-              borderColor: '#E6C252',
-              borderWidth: 1.5,
-              borderRadius: 8,
-              barPercentage: 0.65
-            },
-            {
-              label: 'دریافتی و تسویه (میلیون تومان)',
-              data: paymentData,
-              backgroundColor: 'rgba(0, 229, 255, 0.65)',
-              borderColor: '#00E5FF',
-              borderWidth: 1.5,
-              borderRadius: 8,
-              barPercentage: 0.65
-            }
-          ]
-        },
-        options: {
-          responsive: true,
-          maintainAspectRatio: false,
-          plugins: {
-            legend: {
-              position: 'top',
-              labels: { color: '#E2E8F0', usePointStyle: true, padding: 16 }
-            },
-            tooltip: {
-              rtl: true,
-              backgroundColor: 'rgba(14, 18, 28, 0.95)',
-              borderColor: 'rgba(212, 175, 55, 0.45)',
-              borderWidth: 1,
-              callbacks: {
-                label: (ctx) =>
-                  ` ${ctx.dataset.label}: ${AbanData.toPersianDigits(ctx.parsed.y)} میلیون تومان`
-              }
-            }
-          },
-          scales: {
-            x: {
-              grid: { color: 'rgba(255, 255, 255, 0.04)' }
-            },
-            y: {
-              beginAtZero: true,
-              grid: { color: 'rgba(255, 255, 255, 0.06)' },
-              ticks: {
-                callback: (v) => AbanData.toPersianDigits(v)
-              }
-            }
-          }
-        }
-      });
-    }
-
-    const compareCtx = $('collectorCompareChart');
-    if (compareCtx) {
-      if (state.charts.collectorCompare) state.charts.collectorCompare.destroy();
-      state.charts.collectorCompare = new Chart(compareCtx, {
-        type: 'doughnut',
-        data: {
-          labels: ['کلکتور یک اینچ (P-101)', 'کلکتور یک و یک چهارم اینچ (P-102)'],
-          datasets: [
-            {
-              data: [ports1Inch, ports125Inch],
-              backgroundColor: ['rgba(212, 175, 55, 0.86)', 'rgba(0, 229, 255, 0.82)'],
-              borderColor: ['#111622', '#111622'],
-              borderWidth: 3,
-              hoverOffset: 8
-            }
-          ]
-        },
-        options: {
-          responsive: true,
-          maintainAspectRatio: false,
-          cutout: '66%',
-          plugins: {
-            legend: {
-              position: 'bottom',
-              labels: { color: '#E2E8F0', usePointStyle: true, padding: 16 }
-            },
-            tooltip: {
-              rtl: true,
-              backgroundColor: 'rgba(14, 18, 28, 0.95)',
-              borderColor: 'rgba(0, 229, 255, 0.45)',
-              borderWidth: 1,
-              callbacks: {
-                label: (ctx) =>
-                  ` ${ctx.label}: ${AbanData.formatNumber(ctx.parsed)} حفره`
-              }
-            }
-          }
-        }
-      });
-    }
-  }
-
-  // =========================================================================
-  // 5. MODULE 2: SMART INVOICE & PROFORMA BUILDER
-  // =========================================================================
-  function createLineFromItem(item) {
-    const isPort = item['واحد'] === 'حفره';
-    return {
-      id: 'L-' + Math.random().toString(36).slice(2, 9),
-      itemCode: item['کد کالا'],
-      itemName: item['نام کالا / خدمات'],
-      unit: item['واحد'],
-      unitPrice: AbanData.parseAmount(item['قیمت واحد (تومان)']),
-      branches: isPort ? 10 : 1,
-      portsPerBranch: isPort ? 7 : 1,
-      qty: isPort ? 70 : 10
-    };
-  }
-
-  function addDefaultInvoiceLine() {
-    const firstItem = state.items[0] || AbanData.getCoreDefaultItems()[0];
-    state.invoice.lines.push(createLineFromItem(firstItem));
-  }
-
-  function selectInvoiceCustomer(customerCode) {
-    state.invoice.selectedCustomerCode = customerCode;
-    const cust = state.customers.find((c) => c['کد مشتری'] === customerCode);
-    const searchInput = $('invoice-customer-search');
-    if (searchInput && cust) {
-      searchInput.value = `${cust['نام مشتری']} (${cust['کد مشتری']})`;
-    }
-    renderLiveInvoicePreview();
-  }
-
-  function renderCustomerDropdownOptions(query = '') {
-    const dropdown = $('invoice-customer-dropdown');
-    if (!dropdown) return;
-
-    const q = AbanData.toEnglishDigits(query.trim()).toLowerCase();
-    const filtered = state.customers.filter((c) => {
-      if (!q) return true;
-      return (
-        c['نام مشتری'].toLowerCase().includes(q) ||
-        c['کد مشتری'].toLowerCase().includes(q) ||
-        AbanData.toEnglishDigits(c['شماره تماس']).includes(q)
-      );
-    });
-
-    if (filtered.length === 0) {
-      dropdown.innerHTML = `<div style="padding:12px 14px; color:var(--text-muted); font-size:0.83rem;">مشتری یافت نشد — از دکمه «+ مشتری جدید» استفاده کنید</div>`;
-      return;
-    }
-
-    dropdown.innerHTML = filtered
-      .map((c) => {
-        const debt = AbanData.parseAmount(c['مانده بدهی فعلی (تومان)']);
+    listEl.innerHTML = shown
+      .map((tx) => {
+        const codeRaw = AbanData.extractInvoiceCode(tx, tx._rowIndex || 0).replace(/^#|^INV-/i, '');
+        const codeFa = AbanData.toPersianDigits(codeRaw);
+        const badge = getInvoiceBadgeStatus(tx);
+        const amt = AbanData.formatToman(tx['مبلغ (تومان)']);
+        const dateFa = AbanData.toPersianDigits(tx['تاریخ'] || '—');
         return `
-          <div class="searchable-option" data-pick-customer="${escapeHtml(c['کد مشتری'])}">
-            <div>
-              <strong>${escapeHtml(c['نام مشتری'])}</strong>
-              <span style="color:var(--text-secondary); font-size:0.76rem; margin-right:6px;">(${escapeHtml(c['کد مشتری'])})</span>
+          <div class="list-row-item" data-open-tx-pdf="${tx._rowIndex}">
+            <div class="row-right">
+              <div class="row-primary-title">فاکتور ${escapeHtml(codeFa)} · ${escapeHtml(tx['نام مشتری'])}</div>
+              <span class="status-pill ${badge.cls}">${badge.text}</span>
             </div>
-            <span class="badge ${debt > 0 ? 'badge-rose' : 'badge-emerald'}">
-              ${debt > 0 ? AbanData.formatToman(debt) : 'تسویه'}
-            </span>
+            <div class="row-left">
+              <span class="amount-val">${amt}</span>
+              <span class="row-date">${escapeHtml(dateFa)}</span>
+            </div>
           </div>
         `;
       })
       .join('');
 
-    dropdown.querySelectorAll('[data-pick-customer]').forEach((opt) => {
-      opt.addEventListener('click', () => {
-        const code = opt.getAttribute('data-pick-customer');
-        selectInvoiceCustomer(code);
-        dropdown.classList.remove('open');
+    listEl.querySelectorAll('[data-open-tx-pdf]').forEach((row) => {
+      row.addEventListener('click', () => {
+        const idx = Number(row.getAttribute('data-open-tx-pdf'));
+        const tx = state.transactions.find((t) => t._rowIndex === idx) || state.transactions[idx];
+        if (tx) openHistoricalInvoicePdfModal(tx);
+      });
+    });
+  }
+
+  function reconstructStructuredLinesFromTx(tx) {
+    const desc = AbanData.toEnglishDigits(String(tx['توضیحات / شماره پیگیری'] || ''));
+    const clean = desc.replace(/\s*\[تحویل داده شد[^\]]*\]/g, '').replace(/^فاکتور\s*#?[A-Za-z0-9-]+\s*\|\s*/, '');
+    const parts = clean.split(/\s*\+\s*/).map((p) => p.split('|')[0].trim()).filter(Boolean);
+    const totalTx = AbanData.parseAmount(tx['مبلغ (تومان)']);
+    const lines = [];
+
+    for (const seg of parts) {
+      const m = seg.match(/^(.+?)\s*\((\d+)\s*(?:عدد|حفره|شاخه)?\)/);
+      if (m) {
+        const itemName = m[1].trim();
+        const qty = Math.max(1, Number(m[2]) || 1);
+        const cat = window.AbanInvoiceMiddleware
+          ? AbanInvoiceMiddleware.matchCatalogItem(itemName, state.items).best
+          : state.items.find((i) => i['نام کالا / خدمات'] === itemName);
+        const unitPrice = cat ? AbanData.parseAmount(cat['قیمت واحد (تومان)']) : 0;
+        lines.push({
+          name: cat ? cat['نام کالا / خدمات'] : itemName,
+          qty,
+          unit: 'عدد',
+          unitPrice,
+          lineTotal: qty * unitPrice
+        });
+      }
+    }
+
+    if (lines.length === 0) {
+      return [{
+        name: 'اقلام اتصالات و کلکتور برنجی',
+        qty: 1,
+        unit: 'عدد',
+        unitPrice: totalTx,
+        lineTotal: totalTx
+      }];
+    }
+    if (lines.length === 1 && totalTx > 0) {
+      lines[0].lineTotal = totalTx;
+      lines[0].unitPrice = Math.round(totalTx / lines[0].qty);
+    }
+    return lines;
+  }
+
+  function openHistoricalInvoicePdfModal(tx) {
+    const codeRaw = AbanData.extractInvoiceCode(tx, tx._rowIndex || 0).replace(/^#|^INV-/i, '');
+    const invoicePayload = {
+      invoiceNo: codeRaw,
+      date: tx['تاریخ'] || AbanData.getTodayJalali(),
+      customerName: tx['نام مشتری'] || 'مشتری گرامی',
+      lines: reconstructStructuredLinesFromTx(tx),
+      totalAmount: AbanData.parseAmount(tx['مبلغ (تومان)']),
+      alreadyRecorded: true
+    };
+    openOfficialPdfModal(invoicePayload);
+  }
+
+  // =========================================================================
+  // VIEW 2: INVOICE BUILDER RENDERER
+  // =========================================================================
+  function getSelectedInvoiceCustomer() {
+    if (!state.invoice.selectedCustomerCode) return null;
+    return state.customers.find((c) => c['کد مشتری'] === state.invoice.selectedCustomerCode) || null;
+  }
+
+  function selectInvoiceCustomer(code) {
+    state.invoice.selectedCustomerCode = code || '';
+    const dropdown = $('invoice-customer-dropdown');
+    dropdown?.classList.add('hidden');
+    if ($('invoice-customer-search')) $('invoice-customer-search').value = '';
+    renderInvoiceBuilder();
+  }
+
+  function renderCustomerDropdown(queryText = '') {
+    const dropdown = $('invoice-customer-dropdown');
+    if (!dropdown) return;
+    const raw = String(queryText || '').trim();
+    let list = state.customers;
+
+    if (raw && window.AbanInvoiceMiddleware) {
+      const m = AbanInvoiceMiddleware.matchCustomers(raw, state.customers);
+      if (m.candidates && m.candidates.length > 0) {
+        list = m.candidates.map((c) => c.customer);
+      } else {
+        const qNorm = AbanInvoiceMiddleware.normalizeFa(raw);
+        list = state.customers.filter((c) =>
+          AbanInvoiceMiddleware.normalizeFa(`${c['نام مشتری']} ${c['کد مشتری']}`).includes(qNorm)
+        );
+      }
+    }
+
+    if (list.length === 0) {
+      dropdown.innerHTML = `<div class="combobox-option"><span>مشتری یافت نشد — با «+ مشتری جدید» اضافه کنید</span></div>`;
+      dropdown.classList.remove('hidden');
+      return;
+    }
+
+    dropdown.innerHTML = list
+      .slice(0, 12)
+      .map(
+        (c) => `
+        <div class="combobox-option" data-pick-cust="${escapeHtml(c['کد مشتری'])}">
+          <strong>${escapeHtml(c['نام مشتری'])}</strong>
+          <span class="muted-code">${escapeHtml(c['کد مشتری'])}</span>
+        </div>`
+      )
+      .join('');
+
+    dropdown.classList.remove('hidden');
+    dropdown.querySelectorAll('[data-pick-cust]').forEach((el) => {
+      el.addEventListener('click', () => {
+        selectInvoiceCustomer(el.getAttribute('data-pick-cust'));
+      });
+    });
+  }
+
+  function renderInvoiceItemPicker() {
+    const picker = $('invoice-item-picker');
+    if (!picker) return;
+    picker.innerHTML = state.items
+      .map(
+        (it) => `
+        <button type="button" class="picker-prod-btn" data-add-prod="${escapeHtml(it['کد کالا'])}">
+          <strong>+ ${escapeHtml(it['نام کالا / خدمات'])}</strong>
+          <span>${AbanData.formatToman(it['قیمت واحد (تومان)'])}</span>
+        </button>`
+      )
+      .join('');
+
+    picker.querySelectorAll('[data-add-prod]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const code = btn.getAttribute('data-add-prod');
+        const item = state.items.find((i) => i['کد کالا'] === code);
+        if (!item) return;
+        const existing = state.invoice.lines.find((l) => l.itemName === item['نام کالا / خدمات']);
+        if (existing) {
+          existing.qty += 1;
+        } else {
+          state.invoice.lines.push({
+            itemCode: item['کد کالا'],
+            itemName: item['نام کالا / خدمات'],
+            unit: 'عدد',
+            unitPrice: AbanData.parseAmount(item['قیمت واحد (تومان)']),
+            qty: 1
+          });
+        }
+        picker.classList.add('hidden');
+        renderInvoiceBuilder();
       });
     });
   }
 
   function renderInvoiceBuilder() {
-    const invDateEl = $('invoice-date-input');
-    if (invDateEl && !invDateEl.value) {
-      invDateEl.value = state.invoice.date;
-    }
+    const cust = getSelectedInvoiceCustomer();
+    const searchWrap = $('invoice-customer-combobox');
+    const selBox = $('selected-customer-box');
 
-    const cust = state.customers.find((c) => c['کد مشتری'] === state.invoice.selectedCustomerCode);
-    const searchInput = $('invoice-customer-search');
-    if (cust && searchInput && document.activeElement !== searchInput) {
-      searchInput.value = `${cust['نام مشتری']} (${cust['کد مشتری']})`;
-    }
-
-    const isFinal = state.invoice.docType === 'final';
-    $('mode-btn-final').className = `mode-tab ${isFinal ? 'active-final' : ''}`;
-    $('mode-btn-proforma').className = `mode-tab ${!isFinal ? 'active-proforma' : ''}`;
-    $('btn-submit-invoice-label').textContent = isFinal
-      ? 'ثبت قطعی فاکتور در گوگل شیت'
-      : 'چاپ و دریافت PDF پیش‌فاکتور (بدون ثبت بدهی)';
-
-    const container = $('invoice-lines-container');
-    if (!container) return;
-
-    container.innerHTML = state.invoice.lines
-      .map((line, idx) => {
-        const isPort = line.unit === 'حفره';
-        const effectiveQty = isPort
-          ? Math.max(0, Number(line.branches) || 0) * Math.max(0, Number(line.portsPerBranch) || 0)
-          : Math.max(0, Number(line.qty) || 0);
-        const rowSum = effectiveQty * (Number(line.unitPrice) || 0);
-
-        const optionsHtml = state.items
-          .map(
-            (it) => `
-            <option value="${escapeHtml(it['کد کالا'])}" ${it['کد کالا'] === line.itemCode ? 'selected' : ''}>
-              ${escapeHtml(it['نام کالا / خدمات'])} (${escapeHtml(it['واحد'])} - ${AbanData.formatNumber(it['قیمت واحد (تومان)'])} ت)
-            </option>
-          `
-          )
-          .join('');
-
-        return `
-          <div class="invoice-line-card ${isPort ? 'is-collector-port' : ''}" data-line-id="${line.id}">
-            <div class="line-top-row">
-              <div class="form-group">
-                <label class="form-label">ردیف ${AbanData.toPersianDigits(idx + 1)} — انتخاب کالا</label>
-                <select class="select-control line-item-select" data-idx="${idx}">
-                  ${optionsHtml}
-                </select>
-              </div>
-              <div class="form-group">
-                <label class="form-label">قیمت واحد (${escapeHtml(line.unit)} / تومان)</label>
-                <input
-                  type="number"
-                  class="input-control line-price-input"
-                  data-idx="${idx}"
-                  value="${line.unitPrice}"
-                  min="0"
-                  step="1000"
-                />
-              </div>
-              <button
-                type="button"
-                class="btn btn-danger-ghost btn-icon line-remove-btn"
-                data-idx="${idx}"
-                title="حذف ردیف"
-                ${state.invoice.lines.length === 1 ? 'disabled style="opacity:0.4;cursor:not-allowed;"' : ''}
-              >✕</button>
-            </div>
-
-            ${
-              isPort
-                ? `
-              <div class="line-calc-row">
-                <div class="form-group">
-                  <label class="form-label">تعداد (عدد)</label>
-                  <input
-                    type="number"
-                    class="input-control line-branches-input"
-                    data-idx="${idx}"
-                    value="${line.branches}"
-                    min="1"
-                  />
-                </div>
-                <div class="form-group">
-                  <label class="form-label">تعداد حفره هر عدد (مثلاً ۷)</label>
-                  <input
-                    type="number"
-                    class="input-control line-ports-input"
-                    data-idx="${idx}"
-                    value="${line.portsPerBranch}"
-                    min="1"
-                  />
-                </div>
-                <div class="port-formula-chip" data-formula-idx="${idx}">
-                  <span>کل حفره:</span>
-                  <span>${AbanData.toPersianDigits(line.branches)} × ${AbanData.toPersianDigits(line.portsPerBranch)} = ${AbanData.formatNumber(effectiveQty)} حفره</span>
-                </div>
-              </div>
-            `
-                : `
-              <div class="line-calc-row single-unit">
-                <div class="form-group">
-                  <label class="form-label">تعداد (${escapeHtml(line.unit)})</label>
-                  <input
-                    type="number"
-                    class="input-control line-qty-input"
-                    data-idx="${idx}"
-                    value="${line.qty}"
-                    min="1"
-                  />
-                </div>
-                <div style="font-size:0.79rem; color:var(--text-secondary); padding-bottom:10px;">
-                  محاسبه مستقیم بر اساس تعداد ${escapeHtml(line.unit)} × قیمت واحد
-                </div>
-              </div>
-            `
-            }
-
-            <div class="line-total-strip">
-              <span style="color:var(--text-secondary);">جمع ردیف (${AbanData.formatNumber(effectiveQty)} ${escapeHtml(line.unit)}):</span>
-              <span class="line-total-amount" data-rowsum-idx="${idx}">${AbanData.formatToman(rowSum)}</span>
-            </div>
-          </div>
-        `;
-      })
-      .join('');
-
-    container.querySelectorAll('.line-item-select').forEach((sel) => {
-      sel.addEventListener('change', (e) => {
-        const idx = Number(e.target.getAttribute('data-idx'));
-        const picked = state.items.find((it) => it['کد کالا'] === e.target.value);
-        if (picked) {
-          state.invoice.lines[idx] = createLineFromItem(picked);
-          renderInvoiceBuilder();
-        }
-      });
-    });
-
-    container.querySelectorAll('.line-price-input').forEach((inp) => {
-      inp.addEventListener('input', (e) => {
-        const idx = Number(e.target.getAttribute('data-idx'));
-        state.invoice.lines[idx].unitPrice = Math.max(0, Number(e.target.value) || 0);
-        updateSingleLineCalculatedUI(idx);
-        renderLiveInvoicePreview();
-      });
-    });
-
-    container.querySelectorAll('.line-branches-input').forEach((inp) => {
-      inp.addEventListener('input', (e) => {
-        const idx = Number(e.target.getAttribute('data-idx'));
-        state.invoice.lines[idx].branches = Math.max(0, Number(e.target.value) || 0);
-        updateSingleLineCalculatedUI(idx);
-        renderLiveInvoicePreview();
-      });
-    });
-
-    container.querySelectorAll('.line-ports-input').forEach((inp) => {
-      inp.addEventListener('input', (e) => {
-        const idx = Number(e.target.getAttribute('data-idx'));
-        state.invoice.lines[idx].portsPerBranch = Math.max(0, Number(e.target.value) || 0);
-        updateSingleLineCalculatedUI(idx);
-        renderLiveInvoicePreview();
-      });
-    });
-
-    container.querySelectorAll('.line-qty-input').forEach((inp) => {
-      inp.addEventListener('input', (e) => {
-        const idx = Number(e.target.getAttribute('data-idx'));
-        state.invoice.lines[idx].qty = Math.max(0, Number(e.target.value) || 0);
-        updateSingleLineCalculatedUI(idx);
-        renderLiveInvoicePreview();
-      });
-    });
-
-    container.querySelectorAll('.line-remove-btn').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        if (state.invoice.lines.length <= 1) return;
-        const idx = Number(btn.getAttribute('data-idx'));
-        state.invoice.lines.splice(idx, 1);
-        renderInvoiceBuilder();
-      });
-    });
-
-    renderLiveInvoicePreview();
-  }
-
-  function updateSingleLineCalculatedUI(idx) {
-    const line = state.invoice.lines[idx];
-    if (!line) return;
-    const isPort = line.unit === 'حفره';
-    const effectiveQty = isPort
-      ? Math.max(0, Number(line.branches) || 0) * Math.max(0, Number(line.portsPerBranch) || 0)
-      : Math.max(0, Number(line.qty) || 0);
-    const rowSum = effectiveQty * (Number(line.unitPrice) || 0);
-
-    const formulaEl = document.querySelector(`[data-formula-idx="${idx}"]`);
-    if (formulaEl) {
-      formulaEl.innerHTML = `
-        <span>کل حفره:</span>
-        <span>${AbanData.toPersianDigits(line.branches)} × ${AbanData.toPersianDigits(line.portsPerBranch)} = ${AbanData.formatNumber(effectiveQty)} حفره</span>
-      `;
-    }
-    const sumEl = document.querySelector(`[data-rowsum-idx="${idx}"]`);
-    if (sumEl) {
-      sumEl.textContent = AbanData.formatToman(rowSum);
-    }
-  }
-
-  function calculateInvoiceTotals() {
-    let subtotal = 0;
-    let totalPortsInInvoice = 0;
-
-    const computedLines = state.invoice.lines.map((line) => {
-      const isPort = line.unit === 'حفره';
-      const effectiveQty = isPort
-        ? Math.max(0, Number(line.branches) || 0) * Math.max(0, Number(line.portsPerBranch) || 0)
-        : Math.max(0, Number(line.qty) || 0);
-      const rowTotal = effectiveQty * (Number(line.unitPrice) || 0);
-      subtotal += rowTotal;
-      if (isPort) totalPortsInInvoice += effectiveQty;
-      return {
-        ...line,
-        isPort,
-        effectiveQty,
-        rowTotal
-      };
-    });
-
-    const discount = Math.max(0, AbanData.parseAmount($('invoice-discount-input')?.value || 0));
-    const shipping = Math.max(0, AbanData.parseAmount($('invoice-shipping-input')?.value || 0));
-    const invoicePayable = Math.max(0, subtotal - discount + shipping);
-
-    const cust = state.customers.find((c) => c['کد مشتری'] === state.invoice.selectedCustomerCode);
-    const prevBalance = cust ? AbanData.parseAmount(cust['مانده بدهی فعلی (تومان)']) : 0;
-    const grandTotalWithDebt = invoicePayable + prevBalance;
-
-    return {
-      computedLines,
-      subtotal,
-      discount,
-      shipping,
-      invoicePayable,
-      prevBalance,
-      grandTotalWithDebt,
-      totalPortsInInvoice,
-      customer: cust
-    };
-  }
-
-  function renderLiveInvoicePreview() {
-    const previewContainer = $('live-invoice-preview');
-    const printMount = $('dedicated-print-mount');
-    if (!previewContainer) return;
-
-    const calc = calculateInvoiceTotals();
-    const isFinal = state.invoice.docType === 'final';
-    const invNum = $('invoice-number-input')?.value || state.invoice.invoiceNumber;
-    const invDate = $('invoice-date-input')?.value || AbanData.getTodayJalali();
-    const notes = $('invoice-notes-input')?.value || '';
-    const showPrev = $('invoice-show-prev-balance')?.checked ?? true;
-
-    const rowsHtml = calc.computedLines
-      .map((line, i) => {
-        const detailText = line.isPort
-          ? `${escapeHtml(line.itemName)} <span style="font-size:0.74rem;color:#374151;">(${AbanData.toPersianDigits(line.branches)} عدد × ${AbanData.toPersianDigits(line.portsPerBranch)} حفره)</span>`
-          : escapeHtml(line.itemName);
-
-        return `
-          <tr>
-            <td style="text-align:center;">${AbanData.toPersianDigits(i + 1)}</td>
-            <td><strong>${detailText}</strong></td>
-            <td style="text-align:center;">${AbanData.formatNumber(line.effectiveQty)} ${escapeHtml(line.unit)}</td>
-            <td>${AbanData.formatNumber(line.unitPrice)}</td>
-            <td><strong>${AbanData.formatNumber(line.rowTotal)}</strong></td>
-          </tr>
-        `;
-      })
-      .join('');
-
-    const paperHtml = `
-      <div class="official-invoice-paper" id="official-print-sheet">
-        <div class="paper-header">
-          <div class="paper-brand">
-            <h3>گروه صنعتی و تولیدی آبان کلکتور</h3>
-            <p>تولید و پخش تخصصی کلکتورهای برنجی و اتصالات تاسیساتی استاندارد</p>
-          </div>
-          <div class="paper-meta">
-            <span class="paper-doc-badge ${isFinal ? '' : 'proforma'}">
-              ${isFinal ? 'فاکتور رسمی فروش' : 'پیش‌فاکتور فروش (اعتبار ۴۸ ساعت)'}
-            </span>
-            <div>شماره سند: <strong>${AbanData.toPersianDigits(invNum)}</strong></div>
-            <div>تاریخ صدور: <strong>${AbanData.toPersianDigits(invDate)}</strong></div>
-          </div>
-        </div>
-
-        <div class="paper-customer-box">
-          <div>خریدار محترم: <strong>${escapeHtml(calc.customer ? calc.customer['نام مشتری'] : '— انتخاب نشده —')}</strong></div>
-          <div>کد اشتراک: <strong>${escapeHtml(calc.customer ? calc.customer['کد مشتری'] : '—')}</strong></div>
-          <div>تلفن: <strong dir="ltr">${AbanData.toPersianDigits(calc.customer ? calc.customer['شماره تماس'] : '—')}</strong></div>
-        </div>
-
-        <div class="table-responsive">
-          <table class="paper-table">
-            <thead>
-              <tr>
-                <th style="width:38px; text-align:center;">ردیف</th>
-                <th>شرح کالا و مشخصات فنی (تعداد / حفره)</th>
-                <th style="width:92px; text-align:center;">مقدار کل</th>
-                <th style="width:105px;">فی واحد (تومان)</th>
-                <th style="width:120px;">مبلغ کل (تومان)</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${rowsHtml}
-            </tbody>
-          </table>
-        </div>
-
-        <div class="paper-totals-grid">
-          <div class="paper-notes">
-            <strong>توضیحات و شرایط تسویه:</strong>
-            <div style="margin-top:4px;">
-              ${notes ? escapeHtml(notes) : 'کلیه اقلام برنجی دارای ضمانت اصالت آلیاژ و تست آب‌بندی آبان کلکتور می‌باشند.'}
-            </div>
-            ${
-              calc.totalPortsInInvoice > 0
-                ? `<div style="margin-top:6px; font-weight:700; color:#1F2937;">جمع کل حفره‌های کلکتور در این فاکتور: ${AbanData.formatNumber(calc.totalPortsInInvoice)} حفره</div>`
-                : ''
-            }
-          </div>
-
-          <table class="paper-sum-table">
-            <tr>
-              <td>جمع اقلام فاکتور:</td>
-              <td style="text-align:left; font-weight:700;">${AbanData.formatToman(calc.subtotal)}</td>
-            </tr>
-            ${
-              calc.discount > 0
-                ? `<tr>
-                    <td style="color:#059669;">کسر می‌شود (تخفیف):</td>
-                    <td style="text-align:left; color:#059669; font-weight:700;">${AbanData.formatToman(calc.discount)}</td>
-                   </tr>`
-                : ''
-            }
-            ${
-              calc.shipping > 0
-                ? `<tr>
-                    <td>هزینه ارسال و خدمات:</td>
-                    <td style="text-align:left; font-weight:700;">${AbanData.formatToman(calc.shipping)}</td>
-                   </tr>`
-                : ''
-            }
-            <tr class="${!showPrev || !isFinal ? 'grand-row' : ''}">
-              <td><strong>مبلغ خالص این فاکتور:</strong></td>
-              <td style="text-align:left;"><strong>${AbanData.formatToman(calc.invoicePayable)}</strong></td>
-            </tr>
-            ${
-              showPrev && isFinal
-                ? `
-                <tr>
-                  <td>مانده حساب قبلی:</td>
-                  <td style="text-align:left; font-weight:700;">${AbanData.formatToman(calc.prevBalance)}</td>
-                </tr>
-                <tr class="grand-row">
-                  <td>مانده کل قابل پرداخت:</td>
-                  <td style="text-align:left;">${AbanData.formatToman(calc.grandTotalWithDebt)}</td>
-                </tr>
-              `
-                : ''
-            }
-          </table>
-        </div>
-
-        <div class="paper-signatures">
-          <span>مهر و امضای فروشنده (آبان کلکتور)</span>
-          <span>مهر و امضای خریدار / تحویل‌گیرنده</span>
-        </div>
-      </div>
-    `;
-
-    previewContainer.innerHTML = paperHtml;
-    if (printMount && !state.reprintActiveHtml) {
-      printMount.innerHTML = paperHtml;
-    }
-  }
-
-  async function submitInvoiceAction() {
-    const calc = calculateInvoiceTotals();
-
-    if (!calc.customer) {
-      showToast('لطفاً ابتدا مشتری را انتخاب یا تعریف کنید', 'error');
-      return;
-    }
-    if (calc.invoicePayable <= 0) {
-      showToast('مبلغ فاکتور باید بیشتر از صفر باشد', 'error');
-      return;
-    }
-
-    if (state.invoice.docType === 'proforma') {
-      state.reprintActiveHtml = null;
-      renderLiveInvoicePreview();
-      showToast('پیش‌فاکتور آماده چاپ است (بدون تغییر در بدهی مشتری)', 'info');
-      window.print();
-      return;
-    }
-
-    const invNum = ($('invoice-number-input')?.value || state.invoice.invoiceNumber).trim();
-    const invDate = AbanData.toEnglishDigits(($('invoice-date-input')?.value || AbanData.getTodayJalali()).trim());
-    const notes = ($('invoice-notes-input')?.value || '').trim();
-
-    const lineSummaries = calc.computedLines.map((l) => {
-      if (l.isPort) {
-        return `${l.itemName} (${AbanData.toPersianDigits(l.branches)} عدد × ${AbanData.toPersianDigits(l.portsPerBranch)} حفره = ${l.effectiveQty} حفره)`;
+    if (cust) {
+      searchWrap?.classList.add('hidden');
+      selBox?.classList.remove('hidden');
+      if ($('selected-customer-title')) {
+        $('selected-customer-title').textContent = `${cust['نام مشتری']} - ${cust['کد مشتری']}`;
       }
-      return `${l.itemName} (${AbanData.toPersianDigits(l.effectiveQty)} ${l.unit})`;
-    });
-
-    const description = `فاکتور #${invNum} | ${lineSummaries.join(' + ')}${notes ? ' | یادداشت (' + AbanData.toPersianDigits(invDate) + '): ' + notes : ''}`;
-
-    const btn = $('btn-submit-invoice');
-    btn.disabled = true;
-
-    try {
-      const res = await AbanAPI.recordTransaction(
-        {
-          customerCode: calc.customer['کد مشتری'],
-          type: 'فاکتور فروش',
-          amount: calc.invoicePayable,
-          description,
-          date: invDate
-        },
-        state
-      );
-
-      calc.customer['مانده بدهی فعلی (تومان)'] = res.newBalance;
-      calc.customer['تاریخ آخرین تراکنش'] = invDate;
-      res.transaction._rowIndex = state.transactions.length;
-      state.transactions.push(res.transaction);
-
-      updateConnectionUI(res.mode);
-      computeNextInvoiceNumber();
-
-      showToast(
-        `فاکتور #${AbanData.toPersianDigits(invNum)} به مبلغ ${AbanData.formatToman(calc.invoicePayable)} ثبت شد و به بخش «فاکتورهای مشتریان» اضافه گردید`,
-        'success'
-      );
-
-      renderAllViews();
-    } catch (err) {
-      showToast('خطا در ثبت فاکتور: ' + (err.message || ''), 'error');
-    } finally {
-      btn.disabled = false;
+      if ($('selected-customer-meta')) {
+        const phoneFa = cust['شماره تماس'] ? ` | تلفن: ${AbanData.toPersianDigits(cust['شماره تماس'])}` : '';
+        $('selected-customer-meta').textContent = `کد مشتری: ${cust['کد مشتری']}${phoneFa}`;
+      }
+    } else {
+      searchWrap?.classList.remove('hidden');
+      selBox?.classList.add('hidden');
     }
-  }
 
-  // =========================================================================
-  // 5.5. OFFICIAL REPRINT BUILDER FOR HISTORICAL INVOICES & TRANSACTIONS
-  // =========================================================================
-  function buildHistoricalInvoicePaperHtml(tx, txArrayIndex) {
-    const cust = state.customers.find((c) => c['نام مشتری'] === tx['نام مشتری']);
-    const isInvoice = AbanData.isInvoiceTransaction(tx);
-    const docCode = isInvoice
-      ? AbanData.extractInvoiceCode(tx, txArrayIndex)
-      : `DOC-${1001 + txArrayIndex}`;
-    const deliveryInfo = AbanData.parseDeliveryStatus(tx);
-    const { cleanSummary, notes } = AbanData.parseCleanDescriptionAndNotes(tx['توضیحات / شماره پیگیری']);
-    const lines = isInvoice
-      ? AbanData.reconstructInvoiceLines(tx, state.items)
-      : [
-          {
-            itemName: `${tx['نوع تراکنش']} — ${cleanSummary}`,
-            qtyText: '۱ سند',
-            unitPriceFormatted: AbanData.formatNumber(tx['مبلغ (تومان)']),
-            rowTotalFormatted: AbanData.formatNumber(tx['مبلغ (تومان)'])
-          }
-        ];
-
-    const rowsHtml = lines
-      .map(
-        (l, idx) => `
-        <tr>
-          <td style="text-align:center;">${AbanData.toPersianDigits(idx + 1)}</td>
-          <td><strong>${escapeHtml(l.itemName)}</strong></td>
-          <td style="text-align:center;">${escapeHtml(l.qtyText)}</td>
-          <td>${escapeHtml(l.unitPriceFormatted)}</td>
-          <td><strong>${escapeHtml(l.rowTotalFormatted)}</strong></td>
-        </tr>
-      `
-      )
-      .join('');
-
-    const notesBlockHtml = notes.length
-      ? notes.map((n) => `<div style="margin-top:3px;">• ${escapeHtml(n)}</div>`).join('')
-      : `<div style="margin-top:3px;">${escapeHtml(cleanSummary)}</div>`;
-
-    const deliveryLineHtml = isInvoice
-      ? `<div style="margin-top:6px; font-weight:800; color:${deliveryInfo.delivered ? '#047857' : '#B45309'};">
-          وضعیت تحویل کالا: ${
-            deliveryInfo.delivered
-              ? `تحویل داده شد ✅ ${deliveryInfo.timestamp ? '(' + AbanData.toPersianDigits(deliveryInfo.timestamp) + ')' : ''}`
-              : 'در انتظار ارسال / تحویل'
-          }
-         </div>`
-      : '';
-
-    return `
-      <div class="official-invoice-paper">
-        <div class="paper-header">
-          <div class="paper-brand">
-            <h3>گروه صنعتی و تولیدی آبان کلکتور</h3>
-            <p>تولید و پخش تخصصی کلکتورهای برنجی و اتصالات تاسیساتی استاندارد</p>
-          </div>
-          <div class="paper-meta">
-            <span class="paper-doc-badge">
-              ${isInvoice ? 'فاکتور رسمی فروش (نسخه المثنی)' : escapeHtml(tx['نوع تراکنش'])}
-            </span>
-            <div>شماره سند: <strong dir="ltr">${escapeHtml(docCode)}</strong></div>
-            <div>تاریخ ثبت: <strong>${AbanData.toPersianDigits(tx['تاریخ'])}</strong></div>
-          </div>
-        </div>
-
-        <div class="paper-customer-box">
-          <div>طرف حساب: <strong>${escapeHtml(tx['نام مشتری'])}</strong></div>
-          <div>کد مشتری: <strong>${escapeHtml(cust ? cust['کد مشتری'] : '—')}</strong></div>
-          <div>تلفن: <strong dir="ltr">${AbanData.toPersianDigits(cust ? cust['شماره تماس'] : '—')}</strong></div>
-        </div>
-
-        <div class="table-responsive">
-          <table class="paper-table">
-            <thead>
-              <tr>
-                <th style="width:38px; text-align:center;">ردیف</th>
-                <th>شرح کالا / خدمات و مشخصات فنی</th>
-                <th style="width:95px; text-align:center;">مقدار</th>
-                <th style="width:110px;">فی واحد (تومان)</th>
-                <th style="width:125px;">مبلغ (تومان)</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${rowsHtml}
-            </tbody>
-          </table>
-        </div>
-
-        <div class="paper-totals-grid">
-          <div class="paper-notes">
-            <strong>شرح سند و یادداشت‌های ثبت‌شده:</strong>
-            ${notesBlockHtml}
-            ${deliveryLineHtml}
-          </div>
-
-          <table class="paper-sum-table">
-            <tr>
-              <td>مبلغ این سند:</td>
-              <td style="text-align:left; font-weight:800;">${AbanData.formatToman(tx['مبلغ (تومان)'])}</td>
-            </tr>
-            <tr>
-              <td>مانده حساب قبلی:</td>
-              <td style="text-align:left; font-weight:700;">${AbanData.formatToman(tx['مانده قبلی'])}</td>
-            </tr>
-            <tr class="grand-row">
-              <td>مانده نهایی پس از سند:</td>
-              <td style="text-align:left;">${AbanData.formatToman(tx['مانده جدید'])}</td>
-            </tr>
-          </table>
-        </div>
-
-        <div class="paper-signatures">
-          <span>مهر و امضای فروشنده (آبان کلکتور)</span>
-          <span>مهر و امضای خریدار / تحویل‌گیرنده</span>
-        </div>
-      </div>
-    `;
-  }
-
-  function openReprintModal(txArrayIndex) {
-    const tx = state.transactions[txArrayIndex];
-    if (!tx) return;
-
-    const docCode = AbanData.isInvoiceTransaction(tx)
-      ? AbanData.extractInvoiceCode(tx, txArrayIndex)
-      : `DOC-${1001 + txArrayIndex}`;
-
-    const paperHtml = buildHistoricalInvoicePaperHtml(tx, txArrayIndex);
-    state.reprintActiveHtml = paperHtml;
-
-    $('reprint-modal-title').textContent = `پیش‌نمایش و چاپ فاکتور ${docCode} — ${tx['نام مشتری']}`;
-    $('reprint-preview-container').innerHTML = paperHtml;
-    $('dedicated-print-mount').innerHTML = paperHtml;
-
-    openModal('reprint-modal');
-  }
-
-  // =========================================================================
-  // 5.8. NEW MODULE: CUSTOMER INVOICES & DELIVERY TRACKER (فاکتورهای مشتریان)
-  // =========================================================================
-  function populateDeliveryCustomerDropdown() {
-    const sel = $('delivery-customer-filter');
-    if (!sel) return;
-
-    const currentVal = state.deliveryCustomerFilter;
-    const options = ['<option value="all">همه مشتریان</option>'];
-    state.customers.forEach((c) => {
-      const selected = c['نام مشتری'] === currentVal ? 'selected' : '';
-      options.push(
-        `<option value="${escapeHtml(c['نام مشتری'])}" ${selected}>${escapeHtml(c['نام مشتری'])} (${escapeHtml(c['کد مشتری'])})</option>`
-      );
+    // Sync live prices from state.items unless overridden
+    state.invoice.lines.forEach((ln) => {
+      const cat = state.items.find((i) => i['نام کالا / خدمات'] === ln.itemName || i['کد کالا'] === ln.itemCode);
+      if (cat && !ln.customPrice) {
+        ln.unitPrice = AbanData.parseAmount(cat['قیمت واحد (تومان)']);
+      }
     });
-    sel.innerHTML = options.join('');
-  }
 
-  function renderDeliveriesView() {
-    const listContainer = $('delivery-invoices-list');
-    if (!listContainer) return;
+    const hasCustAndItems = Boolean(cust && state.invoice.lines.length > 0);
+    if ($('invoice-step-label')) {
+      $('invoice-step-label').textContent = hasCustAndItems ? 'مرحله ۲ از ۲' : 'مرحله ۱ از ۲';
+    }
+    if ($('invoice-step-bar')) {
+      $('invoice-step-bar').style.width = hasCustAndItems ? '100%' : '50%';
+    }
+    if ($('invoice-number-label')) {
+      $('invoice-number-label').textContent = AbanData.toPersianDigits(state.invoice.invoiceNumber);
+    }
 
-    populateDeliveryCustomerDropdown();
+    renderInvoiceItemPicker();
 
-    // Gather all invoice transactions with their exact index in state.transactions
-    const allInvoices = [];
-    state.transactions.forEach((tx, idx) => {
-      if (AbanData.isInvoiceTransaction(tx)) {
-        const delivery = AbanData.parseDeliveryStatus(tx);
-        allInvoices.push({
-          tx,
-          txIdx: idx,
-          invoiceCode: AbanData.extractInvoiceCode(tx, idx),
-          delivered: delivery.delivered,
-          deliveryTimestamp: delivery.timestamp
+    const linesEl = $('invoice-lines-container');
+    if (!linesEl) return;
+
+    if (state.invoice.lines.length === 0) {
+      linesEl.innerHTML = `<div class="empty-state-box">هنوز کالایی اضافه نشده است؛ روی «+ افزودن کالا» بزنید.</div>`;
+    } else {
+      linesEl.innerHTML = state.invoice.lines
+        .map((ln, idx) => {
+          const rowTotal = ln.qty * ln.unitPrice;
+          return `
+            <div class="inv-line-row">
+              <div class="inv-line-info">
+                <strong>${escapeHtml(ln.itemName)}</strong>
+                <span class="inv-line-unit-price">قیمت واحد: ${AbanData.formatToman(ln.unitPrice)}</span>
+              </div>
+              <div class="inv-line-controls">
+                <div class="qty-stepper">
+                  <button type="button" class="qty-stepper-btn" data-qty-inc="${idx}" aria-label="افزایش تعداد">+</button>
+                  <span class="qty-stepper-val">${AbanData.toPersianDigits(ln.qty)} عدد</span>
+                  <button type="button" class="qty-stepper-btn" data-qty-dec="${idx}" aria-label="کاهش تعداد">−</button>
+                </div>
+                <span class="inv-line-total">${AbanData.formatToman(rowTotal)}</span>
+              </div>
+            </div>
+          `;
+        })
+        .join('');
+
+      linesEl.querySelectorAll('[data-qty-inc]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const idx = Number(btn.getAttribute('data-qty-inc'));
+          if (state.invoice.lines[idx]) {
+            state.invoice.lines[idx].qty += 1;
+            renderInvoiceBuilder();
+          }
         });
-      }
-    });
+      });
 
-    const totalCount = allInvoices.length;
-    const deliveredCount = allInvoices.filter((item) => item.delivered).length;
-    const pendingCount = totalCount - deliveredCount;
+      linesEl.querySelectorAll('[data-qty-dec]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const idx = Number(btn.getAttribute('data-qty-dec'));
+          if (!state.invoice.lines[idx]) return;
+          if (state.invoice.lines[idx].qty > 1) {
+            state.invoice.lines[idx].qty -= 1;
+          } else {
+            state.invoice.lines.splice(idx, 1);
+          }
+          renderInvoiceBuilder();
+        });
+      });
+    }
 
-    if ($('deliv-stat-all')) $('deliv-stat-all').textContent = AbanData.formatNumber(totalCount);
-    if ($('deliv-stat-pending')) $('deliv-stat-pending').textContent = AbanData.formatNumber(pendingCount);
-    if ($('deliv-stat-delivered')) $('deliv-stat-delivered').textContent = AbanData.formatNumber(deliveredCount);
+    const totalQty = state.invoice.lines.reduce((s, l) => s + l.qty, 0);
+    const grandTotal = state.invoice.lines.reduce((s, l) => s + l.qty * l.unitPrice, 0);
+    if ($('invoice-total-qty-label')) {
+      $('invoice-total-qty-label').textContent = `تعداد کل: ${AbanData.toPersianDigits(totalQty)} عدد`;
+    }
+    if ($('invoice-grand-total')) {
+      $('invoice-grand-total').textContent = AbanData.formatToman(grandTotal);
+    }
+  }
 
-    // Update filter pill labels with live counts
-    document.querySelectorAll('#delivery-status-pills .filter-pill').forEach((pill) => {
-      const f = pill.getAttribute('data-delivery-filter');
-      pill.classList.toggle('active', f === state.deliveryFilter);
-      if (f === 'all') pill.textContent = `همه فاکتورها (${AbanData.toPersianDigits(totalCount)})`;
-      if (f === 'pending') pill.textContent = `در انتظار تحویل (${AbanData.toPersianDigits(pendingCount)})`;
-      if (f === 'delivered') pill.textContent = `تحویل داده شد (${AbanData.toPersianDigits(deliveredCount)})`;
-    });
+  // =========================================================================
+  // OFFICIAL PDF PREVIEW & CONFIRM MODAL
+  // =========================================================================
+  function openOfficialPdfModal(invoicePayload) {
+    state.pendingModalInvoice = invoicePayload;
+    const host = $('pdf-modal-paper-host');
+    if (host && window.AbanPdfTools) {
+      host.innerHTML = AbanPdfTools.buildInvoicePrintHtml(invoicePayload);
+    }
+    const confirmBtn = $('btn-confirm-and-print-pdf');
+    if (confirmBtn) {
+      confirmBtn.textContent = invoicePayload.alreadyRecorded ? 'چاپ / ذخیره PDF (A4)' : 'تایید، ثبت و صدور PDF';
+    }
+    openModal('pdf-preview-modal');
+  }
 
-    const q = AbanData.toEnglishDigits(state.deliverySearch.trim()).toLowerCase();
+  async function handleConfirmAndPrintFromModal() {
+    const inv = state.pendingModalInvoice;
+    if (!inv) return;
 
-    const filtered = allInvoices
-      .filter((item) => {
-        if (state.deliveryFilter === 'pending' && item.delivered) return false;
-        if (state.deliveryFilter === 'delivered' && !item.delivered) return false;
-        if (
-          state.deliveryCustomerFilter !== 'all' &&
-          item.tx['نام مشتری'] !== state.deliveryCustomerFilter
-        ) {
-          return false;
-        }
-        if (!q) return true;
-        const descEng = AbanData.toEnglishDigits(item.tx['توضیحات / شماره پیگیری'] || '').toLowerCase();
-        return (
-          (item.tx['نام مشتری'] || '').toLowerCase().includes(q) ||
-          item.invoiceCode.toLowerCase().includes(q) ||
-          descEng.includes(q)
+    const btn = $('btn-confirm-and-print-pdf');
+    if (btn) btn.disabled = true;
+
+    try {
+      if (!inv.alreadyRecorded && inv.customerCode) {
+        const lineDesc = (inv.lines || [])
+          .map((l) => `${l.name || l.itemName} (${AbanData.toPersianDigits(l.qty)} عدد)`)
+          .join(' + ');
+        const desc = `فاکتور #${inv.invoiceNo} | ${lineDesc}`;
+        const res = await AbanAPI.recordTransaction(
+          {
+            customerCode: inv.customerCode,
+            type: 'فاکتور فروش',
+            amount: inv.totalAmount,
+            description: desc,
+            date: inv.date || AbanData.getTodayJalali()
+          },
+          state
         );
-      })
-      .reverse(); // Newest invoices at the top
+        const cust = state.customers.find((c) => c['کد مشتری'] === inv.customerCode);
+        if (cust) {
+          cust['مانده بدهی فعلی (تومان)'] = res.newBalance;
+          cust['تاریخ آخرین تراکنش'] = inv.date || AbanData.getTodayJalali();
+        }
+        res.transaction._rowIndex = state.transactions.length;
+        state.transactions.push(res.transaction);
+        inv.alreadyRecorded = true;
 
-    if (filtered.length === 0) {
-      listContainer.innerHTML = `
-        <div style="text-align:center; padding:38px 18px; color:var(--text-muted); border:1px dashed var(--glass-border-subtle); border-radius:16px;">
-          فاکتوری منطبق با فیلتر انتخاب‌شده یافت نشد.
-        </div>
-      `;
-      return;
-    }
+        computeNextInvoiceNumber();
+        state.invoice.lines = [];
+        renderAllViews();
+        showToast(`فاکتور ${AbanData.toPersianDigits(inv.invoiceNo)} ثبت شد`, 'success');
+      }
 
-    listContainer.innerHTML = filtered
-      .map((item) => {
-        const { tx, txIdx, invoiceCode, delivered, deliveryTimestamp } = item;
-        const { cleanSummary, notes } = AbanData.parseCleanDescriptionAndNotes(tx['توضیحات / شماره پیگیری']);
-        const matchedCustomer = state.customers.find((c) => c['نام مشتری'] === tx['نام مشتری']);
-        const justAnimatedClass = state.justDeliveredTxIdx === txIdx ? 'just-delivered' : '';
-
-        const statusBadgeHtml = delivered
-          ? `<span class="badge badge-emerald">تحویل داده شد ✅ ${
-              deliveryTimestamp ? '• ' + AbanData.toPersianDigits(deliveryTimestamp) : ''
-            }</span>`
-          : `<span class="badge badge-amber">در انتظار تحویل</span>`;
-
-        const notesHtml = notes.length
-          ? `<div class="invoice-notes-list">
-              ${notes.map((n) => `<span class="invoice-note-chip">📝 ${escapeHtml(n)}</span>`).join('')}
-             </div>`
-          : '';
-
-        return `
-          <div class="delivery-invoice-card ${delivered ? 'is-delivered' : ''} ${justAnimatedClass}" data-invoice-card="${txIdx}">
-            <div class="delivery-card-header">
-              <div class="delivery-card-identity">
-                <span class="invoice-code-pill">${escapeHtml(invoiceCode)}</span>
-                <button
-                  type="button"
-                  class="delivery-customer-btn"
-                  ${matchedCustomer ? `data-open-cust-from-deliv="${escapeHtml(matchedCustomer['کد مشتری'])}"` : ''}
-                  title="مشاهده پرونده مالی مشتری"
-                >
-                  ${escapeHtml(tx['نام مشتری'])}
-                </button>
-                <span style="font-size:0.8rem; color:var(--text-secondary);">
-                  📅 ${AbanData.toPersianDigits(tx['تاریخ'])}
-                </span>
-              </div>
-
-              <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
-                ${statusBadgeHtml}
-                <div style="font-size:1.08rem; font-weight:900; color:var(--brass-bright);">
-                  ${AbanData.formatToman(tx['مبلغ (تومان)'])}
-                </div>
-              </div>
-            </div>
-
-            <div class="delivery-card-body">
-              <div class="delivery-desc-box">
-                <div>${escapeHtml(cleanSummary)}</div>
-                ${notesHtml}
-              </div>
-            </div>
-
-            <div class="delivery-card-actions">
-              <div style="font-size:0.77rem; color:var(--text-muted);">
-                مانده پس از فاکتور: ${AbanData.formatToman(tx['مانده جدید'])}
-              </div>
-
-              <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
-                ${
-                  !delivered
-                    ? `<button type="button" class="btn-mark-delivered" data-mark-delivered="${txIdx}">
-                        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
-                          <polyline points="20 6 9 17 4 12"></polyline>
-                        </svg>
-                        <span>ثبت تحویل داده شد</span>
-                       </button>`
-                    : `<span style="font-size:0.8rem; font-weight:700; color:var(--emerald); padding:0 6px;">
-                        سفارش تحویل مشتری گردیده است
-                       </span>`
-                }
-
-                <button type="button" class="btn btn-ghost btn-sm" data-reprint-invoice="${txIdx}">
-                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                    <polyline points="6 9 6 2 18 2 18 9"></polyline>
-                    <path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"></path>
-                    <rect x="6" y="14" width="12" height="8"></rect>
-                  </svg>
-                  <span>چاپ مجدد فاکتور</span>
-                </button>
-              </div>
-            </div>
-          </div>
-        `;
-      })
-      .join('');
-
-    // Clear one-shot animation marker after rendering
-    if (state.justDeliveredTxIdx !== null) {
-      setTimeout(() => {
-        state.justDeliveredTxIdx = null;
-      }, 700);
-    }
-
-    listContainer.querySelectorAll('[data-mark-delivered]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const txIdx = Number(btn.getAttribute('data-mark-delivered'));
-        handleMarkInvoiceDelivered(txIdx, btn);
-      });
-    });
-
-    listContainer.querySelectorAll('[data-reprint-invoice]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const txIdx = Number(btn.getAttribute('data-reprint-invoice'));
-        openReprintModal(txIdx);
-      });
-    });
-
-    listContainer.querySelectorAll('[data-open-cust-from-deliv]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        openCustomerDrawer(btn.getAttribute('data-open-cust-from-deliv'));
-      });
-    });
-  }
-
-  async function handleMarkInvoiceDelivered(txIdx, triggerBtn = null) {
-    const tx = state.transactions[txIdx];
-    if (!tx) return;
-
-    const already = AbanData.parseDeliveryStatus(tx);
-    if (already.delivered) return;
-
-    if (triggerBtn) triggerBtn.disabled = true;
-
-    const timestamp = AbanData.getNowJalaliTimestamp();
-    const prevDesc = tx['توضیحات / شماره پیگیری'] || '';
-    const updatedDesc = AbanData.buildDeliveredDescription(prevDesc, timestamp);
-
-    // Optimistic immediate UI update with animation
-    tx['توضیحات / شماره پیگیری'] = updatedDesc;
-    tx['وضعیت تحویل'] = 'تحویل داده شد';
-    state.justDeliveredTxIdx = txIdx;
-
-    renderDeliveriesView();
-    renderTransactionsTable();
-    if (state.drawerCustomerCode) {
-      renderCustomerDrawer(state.drawerCustomerCode);
-    }
-
-    const invCode = AbanData.extractInvoiceCode(tx, txIdx);
-    showToast(`وضعیت فاکتور ${invCode} (${tx['نام مشتری']}) به «تحویل داده شد ✅» تغییر یافت`, 'success');
-
-    try {
-      await AbanAPI.updateTransactionDelivery({
-        rowIndex: typeof tx._rowIndex === 'number' ? tx._rowIndex : txIdx,
-        date: tx['تاریخ'],
-        customerName: tx['نام مشتری'],
-        type: tx['نوع تراکنش'],
-        amount: tx['مبلغ (تومان)'],
-        previousDescription: prevDesc,
-        timestamp
-      });
+      if (window.AbanPdfTools) {
+        AbanPdfTools.exportInvoicePdf(inv);
+      }
+      closeModal('pdf-preview-modal');
     } catch (err) {
-      // Already persisted locally by AbanAPI fallback
-    }
-  }
-
-  async function handleSaveTransactionNote(txIdx, noteText, submitBtn = null) {
-    const tx = state.transactions[txIdx];
-    const cleanNote = String(noteText || '').trim();
-    if (!tx || !cleanNote) {
-      showToast('لطفاً متن توضیح یا یادداشت را وارد نمایید', 'error');
-      return;
-    }
-
-    if (submitBtn) submitBtn.disabled = true;
-
-    const today = AbanData.getTodayJalali();
-    const prevDesc = tx['توضیحات / شماره پیگیری'] || '';
-    const updatedDesc = AbanData.appendNoteToDescription(prevDesc, cleanNote, today);
-
-    // Immediate UI update
-    tx['توضیحات / شماره پیگیری'] = updatedDesc;
-    state.expandedDrawerTxIndices.add(txIdx);
-
-    renderDeliveriesView();
-    renderTransactionsTable();
-    renderDashboard();
-    if (state.drawerCustomerCode) {
-      renderCustomerDrawer(state.drawerCustomerCode);
-    }
-
-    showToast('توضیح جدید با موفقیت به فاکتور اضافه و ذخیره شد', 'success');
-
-    try {
-      await AbanAPI.updateTransactionNote({
-        rowIndex: typeof tx._rowIndex === 'number' ? tx._rowIndex : txIdx,
-        date: tx['تاریخ'],
-        customerName: tx['نام مشتری'],
-        type: tx['نوع تراکنش'],
-        amount: tx['مبلغ (تومان)'],
-        previousDescription: prevDesc,
-        note: cleanNote,
-        noteDate: today
-      });
+      showToast(err?.message || 'خطا در ثبت فاکتور', 'error');
     } finally {
-      if (submitBtn) submitBtn.disabled = false;
+      if (btn) btn.disabled = false;
     }
   }
 
   // =========================================================================
-  // 6. MODULE 3: CUSTOMER LEDGER & UPGRADED SLIDE-OVER DRAWER
+  // VIEW 3: CUSTOMERS RENDERER & DETAIL MODAL
   // =========================================================================
-  function renderCustomersTable() {
-    const tbody = $('customers-table-body');
-    if (!tbody) return;
+  function renderCustomersView() {
+    const listEl = $('customers-list-container');
+    if (!listEl) return;
 
-    const q = AbanData.toEnglishDigits(state.customerSearch.trim()).toLowerCase();
+    let filtered = [...state.customers];
+    if (state.customerFilter === 'debtor') {
+      filtered = filtered.filter((c) => AbanData.parseAmount(c['مانده بدهی فعلی (تومان)']) > 0);
+    } else if (state.customerFilter === 'settled') {
+      filtered = filtered.filter((c) => AbanData.parseAmount(c['مانده بدهی فعلی (تومان)']) <= 0);
+    }
 
-    const filtered = state.customers.filter((c) => {
-      const debt = AbanData.parseAmount(c['مانده بدهی فعلی (تومان)']);
-      if (state.customerFilter === 'debtor' && debt <= 0) return false;
-      if (state.customerFilter === 'settled' && debt > 0) return false;
+    const rawQ = state.customerSearch.trim();
+    if (rawQ) {
+      const qNorm = window.AbanInvoiceMiddleware ? AbanInvoiceMiddleware.normalizeFa(rawQ) : rawQ.toLowerCase();
+      filtered = filtered.filter((c) => {
+        const hay = `${c['نام مشتری'] || ''} ${c['کد مشتری'] || ''} ${c['شماره تماس'] || ''}`;
+        const normHay = window.AbanInvoiceMiddleware ? AbanInvoiceMiddleware.normalizeFa(hay) : hay.toLowerCase();
+        return normHay.includes(qNorm);
+      });
+    }
 
-      if (!q) return true;
-      return (
-        c['نام مشتری'].toLowerCase().includes(q) ||
-        c['کد مشتری'].toLowerCase().includes(q) ||
-        AbanData.toEnglishDigits(c['شماره تماس']).includes(q)
-      );
-    });
+    if ($('customers-count-label')) {
+      $('customers-count-label').textContent = `${AbanData.toPersianDigits(filtered.length)} مشتری`;
+    }
 
     if (filtered.length === 0) {
-      tbody.innerHTML = `
-        <tr>
-          <td colspan="7" style="text-align:center; padding:32px; color:var(--text-muted);">
-            مشتری منطبق با فیلتر فعلی یافت نشد.
-          </td>
-        </tr>
-      `;
+      listEl.innerHTML = `<div class="empty-state-box">مشتری مطابقی یافت نشد.</div>`;
       return;
     }
 
-    tbody.innerHTML = filtered
+    listEl.innerHTML = filtered
       .map((c) => {
         const debt = AbanData.parseAmount(c['مانده بدهی فعلی (تومان)']);
-        const statusBadge =
-          debt > 0
-            ? `<span class="badge badge-rose">بدهکار</span>`
-            : debt < 0
-            ? `<span class="badge badge-cyan">بستانکار</span>`
-            : `<span class="badge badge-emerald">تسویه کامل</span>`;
-
+        const isDebtor = debt > 0;
         return `
-          <tr class="clickable-row" data-cust-row="${escapeHtml(c['کد مشتری'])}">
-            <td><span class="product-code">${escapeHtml(c['کد مشتری'])}</span></td>
-            <td><strong>${escapeHtml(c['نام مشتری'])}</strong></td>
-            <td dir="ltr" style="text-align:right;">${AbanData.toPersianDigits(c['شماره تماس'] || '—')}</td>
-            <td style="font-weight:800; color:${debt > 0 ? '#FDA4AF' : 'var(--emerald)'};">
-              ${AbanData.formatToman(Math.abs(debt))}
-            </td>
-            <td>${statusBadge}</td>
-            <td>${AbanData.toPersianDigits(c['تاریخ آخرین تراکنش'] || '—')}</td>
-            <td>
-              <div style="display:flex; gap:6px;">
-                <button type="button" class="btn btn-cyan btn-sm" data-cust-ledger="${escapeHtml(c['کد مشتری'])}">
-                  پرونده و فاکتورها
-                </button>
-                <button type="button" class="btn btn-ghost btn-sm" data-cust-invoice="${escapeHtml(c['کد مشتری'])}">
-                  صدور فاکتور
-                </button>
-              </div>
-            </td>
-          </tr>
-        `;
-      })
-      .join('');
-
-    tbody.querySelectorAll('[data-cust-row]').forEach((tr) => {
-      tr.addEventListener('click', (e) => {
-        if (e.target.closest('[data-cust-invoice]')) return;
-        openCustomerDrawer(tr.getAttribute('data-cust-row'));
-      });
-    });
-
-    tbody.querySelectorAll('[data-cust-invoice]').forEach((btn) => {
-      btn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        const code = btn.getAttribute('data-cust-invoice');
-        selectInvoiceCustomer(code);
-        switchView('invoice');
-      });
-    });
-  }
-
-  function openCustomerDrawer(customerCode) {
-    if (state.drawerCustomerCode !== customerCode) {
-      state.expandedDrawerTxIndices.clear();
-    }
-    state.drawerCustomerCode = customerCode;
-    renderCustomerDrawer(customerCode);
-    $('drawer-backdrop').classList.add('open');
-    $('customer-drawer').classList.add('open');
-  }
-
-  function closeCustomerDrawer() {
-    state.drawerCustomerCode = null;
-    $('drawer-backdrop').classList.remove('open');
-    $('customer-drawer').classList.remove('open');
-  }
-
-  function renderCustomerDrawer(customerCode) {
-    const cust = state.customers.find((c) => c['کد مشتری'] === customerCode);
-    if (!cust) return;
-
-    const debt = AbanData.parseAmount(cust['مانده بدهی فعلی (تومان)']);
-    $('drawer-customer-code').textContent = cust['کد مشتری'];
-    $('drawer-customer-name').textContent = cust['نام مشتری'];
-    $('drawer-customer-phone').textContent = `شماره تماس: ${AbanData.toPersianDigits(cust['شماره تماس'] || '—')} • آخرین تراکنش: ${AbanData.toPersianDigits(cust['تاریخ آخرین تراکنش'])}`;
-    $('drawer-customer-balance').textContent =
-      debt > 0
-        ? `${AbanData.formatToman(debt)} (بدهکار)`
-        : debt < 0
-        ? `${AbanData.formatToman(Math.abs(debt))} (بستانکار)`
-        : '۰ تومان (تسویه شده)';
-    $('drawer-customer-balance').style.color = debt > 0 ? '#FDA4AF' : 'var(--emerald)';
-
-    $('payment-date-input').value = AbanData.getTodayJalali();
-
-    // Collect customer's transactions preserving global array index for accurate updates/reprints
-    const custTxEntries = [];
-    state.transactions.forEach((tx, idx) => {
-      if (tx['نام مشتری'] === cust['نام مشتری']) {
-        custTxEntries.push({ tx, txIdx: idx });
-      }
-    });
-    custTxEntries.reverse();
-
-    const txContainer = $('drawer-transactions-list');
-    if (custTxEntries.length === 0) {
-      txContainer.innerHTML = `<div style="padding:22px; text-align:center; color:var(--text-muted); border:1px dashed var(--glass-border-subtle); border-radius:12px;">هیچ گردش حسابی برای این مشتری ثبت نشده است.</div>`;
-      return;
-    }
-
-    txContainer.innerHTML = custTxEntries
-      .map(({ tx, txIdx }) => {
-        const isPay = isPaymentTransaction(tx['نوع تراکنش']);
-        const isInv = AbanData.isInvoiceTransaction(tx);
-        const isExpanded = state.expandedDrawerTxIndices.has(txIdx);
-        const docCode = isInv ? AbanData.extractInvoiceCode(tx, txIdx) : `DOC-${1001 + txIdx}`;
-        const delivery = AbanData.parseDeliveryStatus(tx);
-        const { cleanSummary, notes } = AbanData.parseCleanDescriptionAndNotes(tx['توضیحات / شماره پیگیری']);
-
-        const deliveryChipHtml = isInv
-          ? delivery.delivered
-            ? `<span class="badge badge-emerald">تحویل داده شد ✅</span>`
-            : `<span class="badge badge-amber">در انتظار تحویل</span>`
-          : '';
-
-        const notesListHtml = notes.length
-          ? `<div class="invoice-notes-list">
-              ${notes.map((n) => `<div class="invoice-note-chip">📝 ${escapeHtml(n)}</div>`).join('')}
-             </div>`
-          : '';
-
-        return `
-          <div class="ledger-tx-card ${isExpanded ? 'expanded' : ''}" data-ledger-card="${txIdx}">
-            <div class="ledger-tx-summary" data-toggle-ledger-tx="${txIdx}">
-              <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
-                <div style="display:flex; align-items:center; gap:7px; flex-wrap:wrap;">
-                  <span class="badge ${isPay ? 'badge-emerald' : 'badge-brass'}">${escapeHtml(tx['نوع تراکنش'])}</span>
-                  ${isInv ? `<span class="invoice-code-pill" style="font-size:0.75rem; padding:2px 7px;">${escapeHtml(docCode)}</span>` : ''}
-                  ${deliveryChipHtml}
-                </div>
-                <strong style="color:${isPay ? 'var(--emerald)' : 'var(--brass-bright)'};">
-                  ${isPay ? '−' : '+'} ${AbanData.formatToman(tx['مبلغ (تومان)'])}
-                </strong>
-              </div>
-
-              <div style="font-size:0.81rem; color:var(--text-primary);">${escapeHtml(cleanSummary)}</div>
-
-              <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-top:2px;">
-                <span style="font-size:0.75rem; color:var(--text-muted);">
-                  📅 ${AbanData.toPersianDigits(tx['تاریخ'])} • مانده جدید: ${AbanData.formatToman(tx['مانده جدید'])}
-                </span>
-                <span class="ledger-expand-pill">
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
-                    <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
-                    <circle cx="12" cy="12" r="3"></circle>
-                  </svg>
-                  <span>${isExpanded ? 'بستن جزئیات' : 'مشاهده فاکتور و جزئیات'}</span>
-                </span>
-              </div>
+          <div class="list-row-item" data-open-cust="${escapeHtml(c['کد مشتری'])}">
+            <div class="row-right">
+              <span class="muted-code">${escapeHtml(c['کد مشتری'])}</span>
+              <div class="row-primary-title">${escapeHtml(c['نام مشتری'])}</div>
             </div>
-
-            <!-- Inline Expandable Full Breakdown & Note Appender -->
-            <div class="ledger-tx-details">
-              <div class="ledger-breakdown-grid">
-                <div class="ledger-breakdown-item">
-                  <span style="color:var(--text-muted); font-size:0.73rem;">شماره سند و تاریخ</span>
-                  <strong>${escapeHtml(docCode)} — ${AbanData.toPersianDigits(tx['تاریخ'])}</strong>
-                </div>
-                <div class="ledger-breakdown-item">
-                  <span style="color:var(--text-muted); font-size:0.73rem;">مبلغ کل تراکنش</span>
-                  <strong style="color:var(--brass-bright);">${AbanData.formatToman(tx['مبلغ (تومان)'])}</strong>
-                </div>
-                <div class="ledger-breakdown-item">
-                  <span style="color:var(--text-muted); font-size:0.73rem;">مانده قبلی ← مانده جدید</span>
-                  <strong>${AbanData.formatNumber(tx['مانده قبلی'])} ← ${AbanData.formatToman(tx['مانده جدید'])}</strong>
-                </div>
-                <div class="ledger-breakdown-item">
-                  <span style="color:var(--text-muted); font-size:0.73rem;">وضعیت تحویل سفارش</span>
-                  <strong>${
-                    isInv
-                      ? delivery.delivered
-                        ? `تحویل داده شد ✅ ${delivery.timestamp ? '(' + AbanData.toPersianDigits(delivery.timestamp) + ')' : ''}`
-                        : 'در انتظار تحویل ⏳'
-                      : 'سند مالی / دریافت وجه'
-                  }</strong>
-                </div>
+            <div class="customer-row-left">
+              <div class="row-left">
+                <span class="amount-val">${isDebtor ? AbanData.formatToman(debt) : '۰ تومان'}</span>
+                <span class="status-pill ${isDebtor ? 'debtor' : 'paid'}">${isDebtor ? 'بدهکار' : 'تسویه'}</span>
               </div>
-
-              <div style="background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.07); border-radius:10px; padding:10px 12px; font-size:0.81rem;">
-                <div style="color:var(--brass-bright); font-weight:700; margin-bottom:4px;">شرح کامل اقلام و توضیحات / شماره پیگیری:</div>
-                <div style="color:var(--text-primary); line-height:1.6;">${escapeHtml(cleanSummary)}</div>
-                ${notesListHtml}
-              </div>
-
-              <!-- Add / Append Custom Note Form -->
-              <div style="border-top:1px dashed rgba(255,255,255,0.1); padding-top:10px;">
-                <label class="form-label" style="display:block; margin-bottom:6px; color:var(--cyan-accent);">
-                  افزودن توضیح به فاکتور (شماره بارنامه، نام راننده، توضیح تسویه یا اصلاحیه):
-                </label>
-                <div class="ledger-note-form">
-                  <input
-                    type="text"
-                    class="input-control"
-                    id="ledger-note-input-${txIdx}"
-                    placeholder="مثلاً: ارسال با باربری جهانگیر - راننده آقای کریمی..."
-                  />
-                  <button type="button" class="btn btn-cyan btn-sm" data-save-tx-note="${txIdx}" style="height:40px; padding:0 16px;">
-                    ذخیره توضیح
-                  </button>
-                </div>
-              </div>
-
-              <!-- Quick Actions inside Expanded Invoice Card -->
-              <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; padding-top:4px;">
-                <div>
-                  ${
-                    isInv && !delivery.delivered
-                      ? `<button type="button" class="btn-mark-delivered" style="padding:6px 13px; font-size:0.79rem;" data-drawer-mark-delivered="${txIdx}">
-                          ✓ ثبت تحویل داده شد
-                         </button>`
-                      : ''
-                  }
-                </div>
-                <button type="button" class="btn btn-brass btn-sm" data-drawer-print-tx="${txIdx}">
-                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
-                    <polyline points="6 9 6 2 18 2 18 9"></polyline>
-                    <path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"></path>
-                    <rect x="6" y="14" width="12" height="8"></rect>
-                  </svg>
-                  <span>چاپ این فاکتور</span>
-                </button>
-              </div>
+              <svg class="chevron-left-icon" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="15 18 9 12 15 6"></polyline>
+              </svg>
             </div>
           </div>
         `;
       })
       .join('');
 
-    // Toggle expand/collapse on click
-    txContainer.querySelectorAll('[data-toggle-ledger-tx]').forEach((headerEl) => {
-      headerEl.addEventListener('click', () => {
-        const txIdx = Number(headerEl.getAttribute('data-toggle-ledger-tx'));
-        if (state.expandedDrawerTxIndices.has(txIdx)) {
-          state.expandedDrawerTxIndices.delete(txIdx);
-        } else {
-          state.expandedDrawerTxIndices.add(txIdx);
-        }
-        renderCustomerDrawer(customerCode);
-      });
-    });
-
-    // Save Note button & Enter key support
-    txContainer.querySelectorAll('[data-save-tx-note]').forEach((btn) => {
-      const txIdx = Number(btn.getAttribute('data-save-tx-note'));
-      const inputEl = $(`ledger-note-input-${txIdx}`);
-
-      btn.addEventListener('click', () => {
-        handleSaveTransactionNote(txIdx, inputEl?.value, btn);
-      });
-
-      if (inputEl) {
-        inputEl.addEventListener('keydown', (e) => {
-          if (e.key === 'Enter') {
-            e.preventDefault();
-            handleSaveTransactionNote(txIdx, inputEl.value, btn);
-          }
-        });
-      }
-    });
-
-    // Print this invoice button
-    txContainer.querySelectorAll('[data-drawer-print-tx]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const txIdx = Number(btn.getAttribute('data-drawer-print-tx'));
-        openReprintModal(txIdx);
-      });
-    });
-
-    // Mark delivered right from drawer
-    txContainer.querySelectorAll('[data-drawer-mark-delivered]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const txIdx = Number(btn.getAttribute('data-drawer-mark-delivered'));
-        handleMarkInvoiceDelivered(txIdx, btn);
+    listEl.querySelectorAll('[data-open-cust]').forEach((el) => {
+      el.addEventListener('click', () => {
+        openCustomerDetailModal(el.getAttribute('data-open-cust'));
       });
     });
   }
 
-  async function copyCustomerTextStatement() {
-    const cust = state.customers.find((c) => c['کد مشتری'] === state.drawerCustomerCode);
+  function openCustomerDetailModal(code) {
+    const cust = state.customers.find((c) => c['کد مشتری'] === code);
     if (!cust) return;
+    state.activeCustomerCode = code;
 
+    if ($('detail-cust-code')) $('detail-cust-code').textContent = cust['کد مشتری'];
+    if ($('detail-cust-name')) $('detail-cust-name').textContent = cust['نام مشتری'];
     const debt = AbanData.parseAmount(cust['مانده بدهی فعلی (تومان)']);
-    const recentTxs = state.transactions
-      .filter((t) => t['نام مشتری'] === cust['نام مشتری'])
-      .slice(-5);
+    if ($('detail-cust-balance')) $('detail-cust-balance').textContent = AbanData.formatToman(debt);
+    if ($('quick-payment-amount')) $('quick-payment-amount').value = debt > 0 ? String(debt) : '';
 
-    const txLines = recentTxs.length
-      ? recentTxs
-          .map((t) => {
-            const icon = isPaymentTransaction(t['نوع تراکنش']) ? '🟢' : '🔸';
-            return `${icon} ${AbanData.toPersianDigits(t['تاریخ'])} | ${t['نوع تراکنش']}: ${AbanData.formatToman(t['مبلغ (تومان)'])}\n   (${t['توضیحات / شماره پیگیری'] || 'بدون شرح'})`;
-          })
-          .join('\n')
-      : 'گردشی ثبت نشده است.';
-
-    const statementText = [
-      `📋 *صورتحساب رسمی گروه صنعتی آبان کلکتور*`,
-      `────────────────────`,
-      `👤 مشتری گرامی: *${cust['نام مشتری']}* (${cust['کد مشتری']})`,
-      `📅 تاریخ گزارش: ${AbanData.toPersianDigits(AbanData.getTodayJalali())}`,
-      ``,
-      `📊 *آخرین گردش‌های ثبت‌شده:*`,
-      txLines,
-      `────────────────────`,
-      debt > 0
-        ? `💳 *مانده بدهی قابل پرداخت:* ${AbanData.formatToman(debt)}`
-        : `✅ *وضعیت حساب:* تسویه کامل (۰ تومان)`,
-      `با تشکر از همراهی شما — واحد مالی آبان کلکتور`
-    ].join('\n');
-
-    try {
-      await navigator.clipboard.writeText(statementText);
-      showToast('متن صورتحساب کپی شد (آماده ارسال در تلگرام یا واتساپ)', 'success');
-    } catch (e) {
-      const ta = document.createElement('textarea');
-      ta.value = statementText;
-      document.body.appendChild(ta);
-      ta.select();
-      document.execCommand('copy');
-      ta.remove();
-      showToast('متن صورتحساب کپی شد', 'success');
+    const txBox = $('detail-cust-tx-list');
+    if (txBox) {
+      const txs = state.transactions.filter((t) => t['نام مشتری'] === cust['نام مشتری']).slice(-8).reverse();
+      txBox.innerHTML = txs.length === 0
+        ? `<div class="empty-state-box">تراکنشی ثبت نشده است.</div>`
+        : txs.map((t) => `
+            <div class="list-row-item" style="padding:10px 12px;">
+              <div class="row-right">
+                <strong style="font-size:0.83rem;">${escapeHtml(t['نوع تراکنش'])}</strong>
+                <span class="row-date">${AbanData.toPersianDigits(t['تاریخ'] || '')}</span>
+              </div>
+              <span class="amount-val" style="font-size:0.85rem;">${AbanData.formatToman(t['مبلغ (تومان)'])}</span>
+            </div>
+          `).join('');
     }
+    openModal('customer-detail-modal');
   }
 
   // =========================================================================
-  // 7. MODULE 4: CATALOG & PRICE MANAGER
+  // VIEW 4: CATALOG / 6 OFFICIAL PRODUCTS RENDERER
   // =========================================================================
-  function renderCatalogCards() {
+  function renderCatalogView() {
     const grid = $('catalog-cards-grid');
     if (!grid) return;
 
-    grid.innerHTML = state.items
-      .map((item) => {
-        const isPort = item['واحد'] === 'حفره';
-        const price = AbanData.parseAmount(item['قیمت واحد (تومان)']);
+    const sixItems = AbanData.getOfficialCatalogItems(state.items);
+    state.items = sixItems;
+
+    grid.innerHTML = sixItems
+      .map((it) => {
+        const name = it['نام کالا / خدمات'];
+        const code = it['کد کالا'];
+        const price = AbanData.parseAmount(it['قیمت واحد (تومان)']);
         return `
-          <div class="glass-card hoverable product-card">
-            <div>
-              <div class="product-card-top">
-                <span class="product-code">${escapeHtml(item['کد کالا'])}</span>
-                <span class="badge ${isPort ? 'badge-cyan' : 'badge-brass'}">
-                  واحد فروش: ${escapeHtml(item['واحد'])}
-                </span>
-              </div>
-              <h4 class="product-name">${escapeHtml(item['نام کالا / خدمات'])}</h4>
-              <div style="font-size:0.76rem; color:var(--text-muted); margin-top:4px;">
-                آخرین بروزرسانی قیمت: ${AbanData.toPersianDigits(item['تاریخ آخرین تغییر قیمت'] || '—')}
-              </div>
-            </div>
-
-            <div class="product-price-display">
-              <span style="font-size:0.8rem; color:var(--text-secondary);">نرخ فعلی هر ${escapeHtml(item['واحد'])}:</span>
+          <div class="catalog-item-card">
+            <div class="catalog-item-right">
+              <div class="catalog-fitting-icon">${getProductSvgIcon(name)}</div>
               <div>
-                <span class="product-price-val">${AbanData.formatNumber(price)}</span>
-                <span style="font-size:0.76rem; color:var(--text-secondary);">تومان</span>
+                <div class="catalog-item-title">${escapeHtml(name)}</div>
+                <div class="catalog-item-unit">واحد: عدد</div>
               </div>
             </div>
-
-            <div class="inline-price-editor">
-              <input
-                type="number"
-                class="input-control brass-focus"
-                id="price-edit-${escapeHtml(item['کد کالا'])}"
-                value="${price}"
-                min="0"
-                step="1000"
-                aria-label="قیمت جدید ${escapeHtml(item['نام کالا / خدمات'])}"
-              />
+            <div class="catalog-item-left">
+              <span class="price-val">${AbanData.formatToman(price)}</span>
               <button
                 type="button"
-                class="btn btn-brass btn-sm"
-                data-save-price="${escapeHtml(item['کد کالا'])}"
+                class="edit-rate-btn"
+                data-edit-rate="${escapeHtml(code)}"
+                title="ویرایش نرخ ${escapeHtml(name)}"
+                aria-label="ویرایش نرخ ${escapeHtml(name)}"
               >
-                ثبت قیمت
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z"></path>
+                  <line x1="15" y1="5" x2="19" y2="9"></line>
+                </svg>
               </button>
             </div>
           </div>
@@ -2079,590 +814,310 @@
       })
       .join('');
 
-    grid.querySelectorAll('[data-save-price]').forEach((btn) => {
-      btn.addEventListener('click', async () => {
-        const code = btn.getAttribute('data-save-price');
-        const inp = $(`price-edit-${code}`);
-        const newPrice = AbanData.parseAmount(inp?.value);
-        if (newPrice <= 0) {
-          showToast('قیمت وارد شده معتبر نیست', 'error');
-          return;
-        }
-
-        btn.disabled = true;
-        const today = AbanData.getTodayJalali();
-        const res = await AbanAPI.updateItemPrice({
-          code,
-          price: newPrice,
-          date: today
-        });
-
-        const target = state.items.find((it) => it['کد کالا'] === code);
-        if (target) {
-          target['قیمت واحد (تومان)'] = newPrice;
-          target['تاریخ آخرین تغییر قیمت'] = today;
-        }
-        updateConnectionUI(res.mode);
-        renderCatalogCards();
-        renderInvoiceBuilder();
-        showToast(
-          `نرخ «${target ? target['نام کالا / خدمات'] : code}» به ${AbanData.formatToman(newPrice)} بروزرسانی شد`,
-          'success'
-        );
+    grid.querySelectorAll('[data-edit-rate]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const code = btn.getAttribute('data-edit-rate');
+        const item = state.items.find((i) => i['کد کالا'] === code);
+        if (!item) return;
+        if ($('price-modal-title')) $('price-modal-title').textContent = `ویرایش نرخ: ${item['نام کالا / خدمات']}`;
+        if ($('edit-price-code')) $('edit-price-code').value = code;
+        if ($('edit-price-input')) $('edit-price-input').value = String(AbanData.parseAmount(item['قیمت واحد (تومان)']));
+        openModal('price-modal');
+        setTimeout(() => $('edit-price-input')?.focus(), 60);
       });
     });
   }
 
-  async function applyBulkPercentPriceChange() {
-    const pct = Number($('bulk-percent-input')?.value);
-    const unitFilter = $('bulk-target-filter')?.value || 'all';
-
-    if (!isFinite(pct) || pct === 0) {
-      showToast('لطفاً درصد تغییر معتبر (مثلاً ۵ یا -۳) وارد کنید', 'error');
-      return;
-    }
-
-    const targets = state.items.filter((it) => unitFilter === 'all' || it['واحد'] === unitFilter);
-    if (targets.length === 0) {
-      showToast('کالایی برای اعمال تغییر یافت نشد', 'error');
-      return;
-    }
-
-    const btn = $('btn-apply-bulk-percent');
-    btn.disabled = true;
-    const today = AbanData.getTodayJalali();
-
-    try {
-      for (const item of targets) {
-        const oldPrice = AbanData.parseAmount(item['قیمت واحد (تومان)']);
-        const rawNew = oldPrice * (1 + pct / 100);
-        const roundedNew = Math.max(1000, Math.round(rawNew / 1000) * 1000);
-        item['قیمت واحد (تومان)'] = roundedNew;
-        item['تاریخ آخرین تغییر قیمت'] = today;
-        await AbanAPI.updateItemPrice({
-          code: item['کد کالا'],
-          price: roundedNew,
-          date: today
-        });
-      }
-
-      renderCatalogCards();
-      renderInvoiceBuilder();
-      const dirText = pct > 0 ? `افزایش ${AbanData.toPersianDigits(pct)}٪` : `کاهش ${AbanData.toPersianDigits(Math.abs(pct))}٪`;
-      showToast(`${dirText} روی ${AbanData.toPersianDigits(targets.length)} قلم کالا اعمال و ذخیره شد`, 'success');
-    } finally {
-      btn.disabled = false;
-    }
+  function renderAllViews() {
+    renderDashboard();
+    renderInvoiceBuilder();
+    renderCustomersView();
+    renderCatalogView();
   }
 
   // =========================================================================
-  // 8. MODULE 5: TRANSACTIONS LOG & HOLOO ACCOUNTING CSV EXPORT
+  // SETTINGS SHEET CONTROLLER (PRESERVES ALL EXISTING KEYS IN LOCALSTORAGE)
   // =========================================================================
-  function getFilteredTransactions() {
-    const q = AbanData.toEnglishDigits(state.txSearch.trim()).toLowerCase();
-    const fromDate = AbanData.toEnglishDigits(state.txDateFrom.trim());
-    const toDate = AbanData.toEnglishDigits(state.txDateTo.trim());
-
-    return state.transactions.filter((tx) => {
-      const isPay = isPaymentTransaction(tx['نوع تراکنش']);
-      if (state.txTypeFilter === 'invoice' && isPay) return false;
-      if (state.txTypeFilter === 'payment' && !isPay) return false;
-
-      const txDate = AbanData.toEnglishDigits(tx['تاریخ'] || '');
-      if (fromDate && txDate < fromDate) return false;
-      if (toDate && txDate > toDate) return false;
-
-      if (!q) return true;
-      return (
-        (tx['نام مشتری'] || '').toLowerCase().includes(q) ||
-        (tx['نوع تراکنش'] || '').toLowerCase().includes(q) ||
-        AbanData.toEnglishDigits(tx['توضیحات / شماره پیگیری'] || '')
-          .toLowerCase()
-          .includes(q)
-      );
-    });
+  async function refreshTinyAsrBadgeUI() {
+    const btn = $('btn-tinyasr-download');
+    if (!btn || !window.AbanTinyASR) return;
+    const cached = await AbanTinyASR.isModelCached();
+    btn.textContent = cached ? 'آماده · ۳۴ مگابایت' : 'دانلود · ۳۴ مگابایت';
   }
 
-  function renderTransactionsTable() {
-    const tbody = $('transactions-table-body');
-    const summaryStrip = $('tx-summary-strip');
-    if (!tbody) return;
-
-    const filtered = getFilteredTransactions().slice().reverse();
-
-    let sumDebit = 0;
-    let sumCredit = 0;
-    filtered.forEach((tx) => {
-      const amt = AbanData.parseAmount(tx['مبلغ (تومان)']);
-      if (isPaymentTransaction(tx['نوع تراکنش'])) sumCredit += amt;
-      else sumDebit += amt;
-    });
-
-    if (summaryStrip) {
-      summaryStrip.innerHTML = `
-        <span>تعداد اسناد نمایش داده شده: <strong style="color:var(--text-primary);">${AbanData.toPersianDigits(filtered.length)} سند</strong></span>
-        <span>•</span>
-        <span>جمع بدهکار (فروش): <strong style="color:var(--brass-bright);">${AbanData.formatToman(sumDebit)}</strong></span>
-        <span>•</span>
-        <span>جمع بستانکار (دریافتی): <strong style="color:var(--emerald);">${AbanData.formatToman(sumCredit)}</strong></span>
-      `;
+  function openSettingsSheet() {
+    const cfg = AbanAPI.getConfig();
+    if ($('setting-api-url')) $('setting-api-url').value = cfg.apiUrl || '';
+    if ($('ai-groq-key-input')) {
+      $('ai-groq-key-input').value = AbanAPI.getGroqApiKey();
+      $('ai-groq-key-input').type = 'password';
     }
-
-    if (filtered.length === 0) {
-      tbody.innerHTML = `
-        <tr>
-          <td colspan="7" style="text-align:center; padding:32px; color:var(--text-muted);">
-            تراکنشی با مشخصات جستجو شده یافت نشد.
-          </td>
-        </tr>
-      `;
-      return;
+    if ($('ai-gemini-key-input')) {
+      $('ai-gemini-key-input').value = AbanAPI.getGeminiApiKey();
+      $('ai-gemini-key-input').type = 'password';
     }
-
-    tbody.innerHTML = filtered
-      .map((tx) => {
-        const isPay = isPaymentTransaction(tx['نوع تراکنش']);
-        return `
-          <tr>
-            <td style="white-space:nowrap;">${AbanData.toPersianDigits(tx['تاریخ'])}</td>
-            <td><strong>${escapeHtml(tx['نام مشتری'])}</strong></td>
-            <td>
-              <span class="badge ${isPay ? 'badge-emerald' : 'badge-brass'}">
-                ${escapeHtml(tx['نوع تراکنش'])}
-              </span>
-            </td>
-            <td style="font-weight:800; color:${isPay ? 'var(--emerald)' : 'var(--brass-bright)'};">
-              ${AbanData.formatToman(tx['مبلغ (تومان)'])}
-            </td>
-            <td>${AbanData.formatNumber(tx['مانده قبلی'])}</td>
-            <td style="font-weight:700;">${AbanData.formatNumber(tx['مانده جدید'])}</td>
-            <td style="max-width:360px; color:var(--text-secondary); font-size:0.82rem;">
-              ${escapeHtml(tx['توضیحات / شماره پیگیری'] || '—')}
-            </td>
-          </tr>
-        `;
-      })
-      .join('');
+    if ($('setting-dark-mode-toggle')) {
+      $('setting-dark-mode-toggle').checked = getSavedTheme() === 'dark';
+    }
+    refreshTinyAsrBadgeUI();
+    $('settings-sheet')?.classList.remove('hidden');
   }
 
-  function exportHolooStandardCSV() {
-    const rows = getFilteredTransactions();
-    if (rows.length === 0) {
-      showToast('تراکنشی برای خروجی گرفتن وجود ندارد', 'error');
-      return;
-    }
-
-    const headers = [
-      'ردیف',
-      'تاریخ',
-      'کد طرف حساب',
-      'نام مشتری',
-      'نوع تراکنش',
-      'بدهکار (تومان)',
-      'بستانکار (تومان)',
-      'مبلغ (تومان)',
-      'مانده قبلی',
-      'مانده جدید',
-      'وضعیت تحویل',
-      'توضیحات / شماره پیگیری'
-    ];
-
-    const csvEscape = (val) => {
-      const s = String(val ?? '').replace(/"/g, '""');
-      return `"${s}"`;
-    };
-
-    const lines = [headers.map(csvEscape).join(',')];
-
-    rows.forEach((tx, idx) => {
-      const isPay = isPaymentTransaction(tx['نوع تراکنش']);
-      const amt = AbanData.parseAmount(tx['مبلغ (تومان)']);
-      const matchedCust = state.customers.find((c) => c['نام مشتری'] === tx['نام مشتری']);
-      const custCode = matchedCust ? matchedCust['کد مشتری'] : '';
-      const deliv = AbanData.isInvoiceTransaction(tx)
-        ? AbanData.parseDeliveryStatus(tx).delivered
-          ? 'تحویل داده شد'
-          : 'در انتظار تحویل'
-        : '—';
-
-      const rowArr = [
-        idx + 1,
-        tx['تاریخ'],
-        custCode,
-        tx['نام مشتری'],
-        tx['نوع تراکنش'],
-        isPay ? 0 : amt,
-        isPay ? amt : 0,
-        amt,
-        AbanData.parseAmount(tx['مانده قبلی']),
-        AbanData.parseAmount(tx['مانده جدید']),
-        deliv,
-        tx['توضیحات / شماره پیگیری']
-      ];
-      lines.push(rowArr.map(csvEscape).join(','));
-    });
-
-    const csvContent = '\uFEFF' + lines.join('\r\n');
-    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-
-    const a = document.createElement('a');
-    const dateSlug = AbanData.getTodayJalali().replace(/\//g, '-');
-    a.href = url;
-    a.download = `AbanCollector_Holoo_Export_${dateSlug}.csv`;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    URL.revokeObjectURL(url);
-
-    showToast('فایل اکسل / CSV استاندارد هلو با موفقیت دانلود شد', 'success');
+  function closeSettingsSheet() {
+    $('settings-sheet')?.classList.add('hidden');
   }
 
   // =========================================================================
-  // 9. MODALS & EVENT BINDINGS
+  // EVENT BINDINGS
   // =========================================================================
-  function openModal(modalId) {
-    const modal = $(modalId);
-    if (!modal) return;
-    if (modalId === 'settings-modal') {
-      const cfg = AbanAPI.getConfig();
-      $('setting-api-url').value = cfg.apiUrl;
-      $('setting-api-key').value = cfg.apiKey;
-      $('setting-pin-code').value = cfg.pin;
-      $('setting-force-demo').checked = cfg.forceDemo;
-    }
-    modal.classList.add('open');
-  }
-
-  function closeModal(modalId) {
-    const modal = $(modalId);
-    if (modal) modal.classList.remove('open');
-    if (modalId === 'reprint-modal') {
-      state.reprintActiveHtml = null;
-      renderLiveInvoicePreview();
-    }
-  }
-
   function bindEvents() {
-    $('today-jalali-label').textContent = AbanData.toPersianDigits(AbanData.getTodayJalali());
-    $('invoice-date-input').value = AbanData.getTodayJalali();
-
-    document.querySelectorAll('[data-view]').forEach((btn) => {
-      btn.addEventListener('click', () => switchView(btn.getAttribute('data-view')));
+    // Bottom Nav Slots
+    document.querySelectorAll('.nav-slot[data-view]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        switchView(btn.getAttribute('data-view'));
+      });
     });
 
-    document.querySelectorAll('[data-goto]').forEach((btn) => {
-      btn.addEventListener('click', () => switchView(btn.getAttribute('data-goto')));
-    });
-
-    $('quick-new-invoice-btn').addEventListener('click', () => switchView('invoice'));
-
-    window.addEventListener('resize', updateSidebarPill);
-
+    // Topbar actions
     $('btn-sync-now')?.addEventListener('click', () => loadAllData(true));
-    $('mobile-sync-trigger')?.addEventListener('click', () => loadAllData(true));
-    $('btn-open-settings')?.addEventListener('click', () => openModal('settings-modal'));
-    $('mobile-settings-trigger')?.addEventListener('click', () => openModal('settings-modal'));
-    $('banner-settings-btn').addEventListener('click', () => openModal('settings-modal'));
-
-    document.querySelectorAll('[data-close-modal]').forEach((btn) => {
-      btn.addEventListener('click', () => closeModal(btn.getAttribute('data-close-modal')));
+    $('btn-toggle-theme')?.addEventListener('click', () => {
+      applyTheme(getSavedTheme() === 'dark' ? 'light' : 'dark');
     });
-    document.querySelectorAll('.modal-overlay').forEach((overlay) => {
-      overlay.addEventListener('click', (e) => {
-        if (e.target === overlay) {
-          closeModal(overlay.id);
-        }
-      });
-    });
+    $('btn-open-settings')?.addEventListener('click', openSettingsSheet);
+    $('btn-close-settings')?.addEventListener('click', closeSettingsSheet);
 
-    // Execute Print from Reprint Modal
-    $('btn-execute-reprint').addEventListener('click', () => {
-      if (state.reprintActiveHtml) {
-        $('dedicated-print-mount').innerHTML = state.reprintActiveHtml;
-      }
-      window.print();
+    // Dashboard events
+    $('dashboard-search-input')?.addEventListener('input', (e) => {
+      state.dashboardSearch = e.target.value || '';
+      renderDashboard();
+    });
+    $('btn-show-all-invoices')?.addEventListener('click', () => {
+      state.showAllRecentInvoices = !state.showAllRecentInvoices;
+      renderDashboard();
     });
 
-    // Save Connection & Security Settings
-    $('settings-form').addEventListener('submit', async (e) => {
-      e.preventDefault();
-      AbanAPI.saveConfig({
-        apiUrl: $('setting-api-url').value,
-        apiKey: $('setting-api-key').value,
-        pin: $('setting-pin-code').value,
-        forceDemo: $('setting-force-demo').checked
-      });
-      renderPinDots(false);
-      closeModal('settings-modal');
-      await loadAllData(true);
-    });
-
-    $('btn-reset-demo-data').addEventListener('click', async () => {
-      AbanAPI.resetDemoStorage();
-      closeModal('settings-modal');
-      await loadAllData(false);
-      showToast('داده‌های نمونه آبان کلکتور به حالت اولیه بازنشانی شد', 'info');
-    });
-
-    // Invoice Builder Events
-    $('mode-btn-final').addEventListener('click', () => {
-      state.invoice.docType = 'final';
-      renderInvoiceBuilder();
-    });
-    $('mode-btn-proforma').addEventListener('click', () => {
-      state.invoice.docType = 'proforma';
-      renderInvoiceBuilder();
-    });
-
-    const custSearchInput = $('invoice-customer-search');
-    const custDropdown = $('invoice-customer-dropdown');
-
-    custSearchInput.addEventListener('focus', () => {
-      renderCustomerDropdownOptions('');
-      custDropdown.classList.add('open');
-    });
-
-    custSearchInput.addEventListener('input', (e) => {
-      renderCustomerDropdownOptions(e.target.value);
-      custDropdown.classList.add('open');
-    });
-
+    // Invoice Builder events
+    $('invoice-customer-search')?.addEventListener('focus', (e) => renderCustomerDropdown(e.target.value));
+    $('invoice-customer-search')?.addEventListener('input', (e) => renderCustomerDropdown(e.target.value));
     document.addEventListener('click', (e) => {
-      if (!e.target.closest('#invoice-customer-combobox')) {
-        custDropdown.classList.remove('open');
+      const box = $('invoice-customer-combobox');
+      if (box && !box.contains(e.target)) {
+        $('invoice-customer-dropdown')?.classList.add('hidden');
       }
     });
-
-    $('btn-inline-add-customer').addEventListener('click', () => {
-      state.addCustomerReturnToInvoice = true;
-      openModal('customer-modal');
+    $('btn-clear-selected-customer')?.addEventListener('click', () => selectInvoiceCustomer(''));
+    $('btn-open-item-picker')?.addEventListener('click', () => {
+      $('invoice-item-picker')?.classList.toggle('hidden');
     });
-
-    $('btn-add-invoice-line').addEventListener('click', () => {
-      const nextItem = state.items[state.invoice.lines.length % state.items.length] || state.items[0];
-      if (nextItem) {
-        state.invoice.lines.push(createLineFromItem(nextItem));
-        renderInvoiceBuilder();
-      }
-    });
-
-    [
-      'invoice-number-input',
-      'invoice-date-input',
-      'invoice-discount-input',
-      'invoice-shipping-input',
-      'invoice-notes-input'
-    ].forEach((id) => {
-      $(id).addEventListener('input', renderLiveInvoicePreview);
-    });
-    $('invoice-show-prev-balance').addEventListener('change', renderLiveInvoicePreview);
-
-    $('btn-submit-invoice').addEventListener('click', submitInvoiceAction);
-    $('btn-print-invoice').addEventListener('click', () => {
-      state.reprintActiveHtml = null;
-      renderLiveInvoicePreview();
-      window.print();
-    });
-    $('btn-print-invoice-top').addEventListener('click', () => {
-      state.reprintActiveHtml = null;
-      renderLiveInvoicePreview();
-      window.print();
-    });
-    $('btn-reset-invoice').addEventListener('click', () => {
-      state.invoice.lines = [];
-      addDefaultInvoiceLine();
-      $('invoice-discount-input').value = '0';
-      $('invoice-shipping-input').value = '0';
-      $('invoice-notes-input').value = '';
-      renderInvoiceBuilder();
-      showToast('فرم صدور فاکتور آماده ثبت جدید شد', 'info');
-    });
-
-    // New Module: Customer Invoices & Delivery Tracker Events
-    $('delivery-search-input').addEventListener('input', (e) => {
-      state.deliverySearch = e.target.value;
-      renderDeliveriesView();
-    });
-
-    $('delivery-customer-filter').addEventListener('change', (e) => {
-      state.deliveryCustomerFilter = e.target.value;
-      renderDeliveriesView();
-    });
-
-    document.querySelectorAll('#delivery-status-pills .filter-pill').forEach((pill) => {
-      pill.addEventListener('click', () => {
-        state.deliveryFilter = pill.getAttribute('data-delivery-filter');
-        renderDeliveriesView();
-      });
-    });
-
-    // Module 3: Customers Search, Filter & Add Modal
-    $('customer-search-input').addEventListener('input', (e) => {
-      state.customerSearch = e.target.value;
-      renderCustomersTable();
-    });
-
-    document.querySelectorAll('#customer-filter-pills .filter-pill').forEach((pill) => {
-      pill.addEventListener('click', () => {
-        document
-          .querySelectorAll('#customer-filter-pills .filter-pill')
-          .forEach((p) => p.classList.remove('active'));
-        pill.classList.add('active');
-        state.customerFilter = pill.getAttribute('data-filter');
-        renderCustomersTable();
-      });
-    });
-
-    $('btn-open-add-customer').addEventListener('click', () => {
-      state.addCustomerReturnToInvoice = false;
-      openModal('customer-modal');
-    });
-
-    $('add-customer-form').addEventListener('submit', async (e) => {
-      e.preventDefault();
-      const name = $('new-cust-name').value.trim();
-      const phone = $('new-cust-phone').value.trim();
-      const initialBalance = AbanData.parseAmount($('new-cust-balance').value);
-      const today = AbanData.getTodayJalali();
-
-      if (!name) return;
-
-      const res = await AbanAPI.addCustomer(
-        { name, phone, initialBalance, date: today },
-        state.customers
-      );
-
-      state.customers.push(res.customer);
-      if (initialBalance > 0) {
-        state.transactions.push({
-          _rowIndex: state.transactions.length,
-          'تاریخ': today,
-          'نام مشتری': res.customer['نام مشتری'],
-          'نوع تراکنش': 'مانده اول دوره',
-          'مبلغ (تومان)': initialBalance,
-          'مانده قبلی': 0,
-          'مانده جدید': initialBalance,
-          'توضیحات / شماره پیگیری': 'ثبت مانده بدهی اولیه هنگام تعریف مشتری'
-        });
-      }
-
-      updateConnectionUI(res.mode);
-      $('add-customer-form').reset();
-      $('new-cust-balance').value = '0';
-      closeModal('customer-modal');
-
-      if (state.addCustomerReturnToInvoice) {
-        selectInvoiceCustomer(res.customer['کد مشتری']);
-      }
-
-      renderAllViews();
-      showToast(`مشتری «${res.customer['نام مشتری']}» با کد ${res.customer['کد مشتری']} ثبت شد`, 'success');
-    });
-
-    // Slide-Over Customer Drawer Events
-    $('btn-close-drawer').addEventListener('click', closeCustomerDrawer);
-    $('drawer-backdrop').addEventListener('click', closeCustomerDrawer);
-    $('btn-copy-statement').addEventListener('click', copyCustomerTextStatement);
-    $('btn-drawer-new-invoice').addEventListener('click', () => {
-      if (state.drawerCustomerCode) {
-        selectInvoiceCustomer(state.drawerCustomerCode);
-        closeCustomerDrawer();
-        switchView('invoice');
-      }
-    });
-
-    $('drawer-payment-form').addEventListener('submit', async (e) => {
-      e.preventDefault();
-      if (!state.drawerCustomerCode) return;
-
-      const amount = AbanData.parseAmount($('payment-amount-input').value);
-      const date = AbanData.toEnglishDigits($('payment-date-input').value.trim() || AbanData.getTodayJalali());
-      const desc = $('payment-desc-input').value.trim();
-
-      if (amount <= 0) {
-        showToast('مبلغ دریافتی باید بیشتر از صفر باشد', 'error');
+    $('btn-preview-issue-pdf')?.addEventListener('click', () => {
+      const cust = getSelectedInvoiceCustomer();
+      if (!cust) {
+        showToast('ابتدا مشتری خریدار را انتخاب کنید', 'error');
+        $('invoice-customer-search')?.focus();
         return;
       }
+      if (state.invoice.lines.length === 0) {
+        showToast('حداقل یک کالا به فاکتور اضافه کنید', 'error');
+        $('invoice-item-picker')?.classList.remove('hidden');
+        return;
+      }
+      const totalAmount = state.invoice.lines.reduce((s, l) => s + l.qty * l.unitPrice, 0);
+      openOfficialPdfModal({
+        invoiceNo: state.invoice.invoiceNumber,
+        date: AbanData.getTodayJalali(),
+        customerCode: cust['کد مشتری'],
+        customerName: cust['نام مشتری'],
+        lines: state.invoice.lines.map((l) => ({
+          name: l.itemName,
+          qty: l.qty,
+          unit: 'عدد',
+          unitPrice: l.unitPrice,
+          lineTotal: l.qty * l.unitPrice
+        })),
+        totalAmount,
+        alreadyRecorded: false
+      });
+    });
 
-      const cust = state.customers.find((c) => c['کد مشتری'] === state.drawerCustomerCode);
-      if (!cust) return;
+    // Customers events
+    $('customer-search-input')?.addEventListener('input', (e) => {
+      state.customerSearch = e.target.value || '';
+      renderCustomersView();
+    });
+    document.querySelectorAll('#customer-filter-pills .pill-tab').forEach((tab) => {
+      tab.addEventListener('click', () => {
+        state.customerFilter = tab.getAttribute('data-filter') || 'all';
+        document.querySelectorAll('#customer-filter-pills .pill-tab').forEach((t) =>
+          t.classList.toggle('active', t === tab)
+        );
+        renderCustomersView();
+      });
+    });
+    $('btn-open-add-customer')?.addEventListener('click', () => openModal('customer-modal'));
+    $('btn-inline-add-customer')?.addEventListener('click', () => openModal('customer-modal'));
+
+    $('add-customer-form')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const name = $('new-cust-name')?.value?.trim();
+      const phone = $('new-cust-phone')?.value?.trim() || '';
+      const initialBalance = AbanData.parseAmount($('new-cust-balance')?.value || 0);
+      if (!name) return;
+
+      const res = await AbanAPI.addCustomer({ name, phone, initialBalance }, state.customers);
+      state.customers.push(res.customer);
+      if (state.activeView === 'invoice') {
+        selectInvoiceCustomer(res.customer['کد مشتری']);
+      }
+      $('add-customer-form').reset();
+      closeModal('customer-modal');
+      renderAllViews();
+      showToast(`مشتری «${res.customer['نام مشتری']}» ثبت شد`, 'success');
+    });
+
+    // Quick Payment inside Customer Detail Modal
+    $('quick-payment-form')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const cust = state.customers.find((c) => c['کد مشتری'] === state.activeCustomerCode);
+      const amount = AbanData.parseAmount($('quick-payment-amount')?.value || 0);
+      if (!cust || amount <= 0) return;
 
       const res = await AbanAPI.recordTransaction(
         {
           customerCode: cust['کد مشتری'],
           type: 'دریافت وجه',
           amount,
-          description: desc,
-          date
+          description: 'دریافت وجه / تسویه حساب',
+          date: AbanData.getTodayJalali()
         },
         state
       );
-
       cust['مانده بدهی فعلی (تومان)'] = res.newBalance;
-      cust['تاریخ آخرین تراکنش'] = date;
+      cust['تاریخ آخرین تراکنش'] = AbanData.getTodayJalali();
       res.transaction._rowIndex = state.transactions.length;
       state.transactions.push(res.transaction);
-
-      $('payment-amount-input').value = '';
-      $('payment-desc-input').value = '';
-
-      updateConnectionUI(res.mode);
       renderAllViews();
-      showToast(`دریافت وجه ${AbanData.formatToman(amount)} از ${cust['نام مشتری']} ثبت شد`, 'success');
+      openCustomerDetailModal(cust['کد مشتری']);
+      showToast('دریافت وجه ثبت شد', 'success');
     });
 
-    // Module 4: Catalog Bulk & Add Item Modal
-    $('btn-apply-bulk-percent').addEventListener('click', applyBulkPercentPriceChange);
-    $('btn-open-add-item').addEventListener('click', () => openModal('item-modal'));
+    $('btn-detail-new-invoice')?.addEventListener('click', () => {
+      const code = state.activeCustomerCode;
+      closeModal('customer-detail-modal');
+      if (code) selectInvoiceCustomer(code);
+      switchView('invoice');
+    });
 
-    $('add-item-form').addEventListener('submit', async (e) => {
+    // Catalog Rate Edit
+    $('btn-toggle-bulk-rates')?.addEventListener('click', () => {
+      const first = state.items[0];
+      if (!first) return;
+      if ($('price-modal-title')) $('price-modal-title').textContent = `ویرایش نرخ: ${first['نام کالا / خدمات']}`;
+      if ($('edit-price-code')) $('edit-price-code').value = first['کد کالا'];
+      if ($('edit-price-input')) $('edit-price-input').value = String(AbanData.parseAmount(first['قیمت واحد (تومان)']));
+      openModal('price-modal');
+    });
+
+    $('edit-price-form')?.addEventListener('submit', async (e) => {
       e.preventDefault();
-      const name = $('new-item-name').value.trim();
-      const unit = $('new-item-unit').value;
-      const price = AbanData.parseAmount($('new-item-price').value);
-      const today = AbanData.getTodayJalali();
-
-      if (!name || price <= 0) return;
-
-      const res = await AbanAPI.addItem({ name, unit, price, date: today }, state.items);
-      state.items.push(res.item);
-      updateConnectionUI(res.mode);
-      $('add-item-form').reset();
-      closeModal('item-modal');
-      renderCatalogCards();
-      renderInvoiceBuilder();
-      showToast(`کالای «${res.item['نام کالا / خدمات']}» (${res.item['کد کالا']}) به نرخ‌نامه اضافه شد`, 'success');
+      const code = $('edit-price-code')?.value;
+      const newPrice = AbanData.parseAmount($('edit-price-input')?.value);
+      if (!code || newPrice <= 0) return;
+      await AbanAPI.updateItemPrice({ code, price: newPrice });
+      const item = state.items.find((i) => i['کد کالا'] === code);
+      if (item) item['قیمت واحد (تومان)'] = newPrice;
+      closeModal('price-modal');
+      renderAllViews();
+      showToast('نرخ کالا بروزرسانی شد', 'success');
     });
 
-    // Module 5: Transactions Filters & Holoo CSV Export
-    $('tx-search-input').addEventListener('input', (e) => {
-      state.txSearch = e.target.value;
-      renderTransactionsTable();
+    // PDF Modal Confirm & Share
+    $('btn-confirm-and-print-pdf')?.addEventListener('click', handleConfirmAndPrintFromModal);
+    $('btn-share-invoice-modal')?.addEventListener('click', async () => {
+      if (!state.pendingModalInvoice || !window.AbanPdfTools) return;
+      const res = await AbanPdfTools.shareInvoiceFile(state.pendingModalInvoice);
+      if (res?.method === 'download_png') {
+        showToast('تصویر فاکتور دانلود شد (آماده ارسال در واتساپ / تلگرام)', 'info');
+      }
     });
-    $('tx-type-filter').addEventListener('change', (e) => {
-      state.txTypeFilter = e.target.value;
-      renderTransactionsTable();
+
+    // Settings Sheet controls
+    $('ai-toggle-key-vis')?.addEventListener('click', () => {
+      const inp = $('ai-groq-key-input');
+      if (inp) inp.type = inp.type === 'password' ? 'text' : 'password';
     });
-    $('tx-date-from').addEventListener('input', (e) => {
-      state.txDateFrom = e.target.value;
-      renderTransactionsTable();
+    $('ai-toggle-gemini-key-vis')?.addEventListener('click', () => {
+      const inp = $('ai-gemini-key-input');
+      if (inp) inp.type = inp.type === 'password' ? 'text' : 'password';
     });
-    $('tx-date-to').addEventListener('input', (e) => {
-      state.txDateTo = e.target.value;
-      renderTransactionsTable();
+    $('setting-dark-mode-toggle')?.addEventListener('change', (e) => {
+      applyTheme(e.target.checked ? 'dark' : 'light');
     });
-    $('btn-export-holoo-csv').addEventListener('click', exportHolooStandardCSV);
+    $('btn-test-sheet-sync')?.addEventListener('click', async () => {
+      const urlVal = $('setting-api-url')?.value?.trim();
+      if (urlVal) AbanAPI.saveConfig({ apiUrl: urlVal, forceDemo: false });
+      await loadAllData(true);
+    });
+    $('btn-tinyasr-download')?.addEventListener('click', async () => {
+      const btn = $('btn-tinyasr-download');
+      if (!btn || !window.AbanTinyASR) return;
+      btn.disabled = true;
+      try {
+        await AbanTinyASR.downloadModelWithProgress(({ phase, percent }) => {
+          if (phase === 'downloading') {
+            btn.textContent = `دانلود ${AbanData.toPersianDigits(percent)}٪ · ۳۴ مگابایت`;
+          } else if (phase === 'unpacking') {
+            btn.textContent = 'در حال آماده‌سازی مدل...';
+          } else if (phase === 'ready') {
+            btn.textContent = 'آماده · ۳۴ مگابایت';
+          }
+        });
+        showToast('مدل آفلاین TinyASR فارسی آماده شد', 'success');
+      } catch (err) {
+        btn.textContent = 'تلاش مجدد · ۳۴ مگابایت';
+        showToast(err?.message || 'خطا در دانلود مدل TinyASR', 'error');
+      } finally {
+        btn.disabled = false;
+      }
+    });
+    $('btn-save-all-settings')?.addEventListener('click', () => {
+      const urlVal = $('setting-api-url')?.value?.trim();
+      if (urlVal !== undefined && urlVal !== '') {
+        AbanAPI.saveConfig({ apiUrl: urlVal });
+      }
+      const groqVal = $('ai-groq-key-input')?.value?.trim();
+      if (groqVal !== undefined && groqVal !== '') {
+        AbanAPI.saveGroqApiKey(groqVal);
+      }
+      const gemVal = $('ai-gemini-key-input')?.value?.trim();
+      if (gemVal !== undefined && gemVal !== '') {
+        AbanAPI.saveGeminiApiKey(gemVal);
+      }
+      applyTheme($('setting-dark-mode-toggle')?.checked ? 'dark' : 'light');
+      closeSettingsSheet();
+      showToast('تنظیمات ذخیره شد', 'success');
+    });
+
+    // Modal close buttons & backdrop click
+    document.querySelectorAll('[data-close-modal]').forEach((btn) => {
+      btn.addEventListener('click', () => closeModal(btn.getAttribute('data-close-modal')));
+    });
+    document.querySelectorAll('.modal-backdrop').forEach((bd) => {
+      bd.addEventListener('click', (e) => {
+        if (e.target === bd) closeModal(bd.id);
+      });
+    });
   }
 
   // =========================================================================
-  // PUBLIC BRIDGE FOR BUILT-IN AI VOICE & TEXT ACCOUNTING ASSISTANT
+  // PUBLIC API FOR «عمو حسابدار» & MIDDLEWARE
   // =========================================================================
   window.AbanApp = {
     getState() {
       return state;
     },
     showToast,
+    switchView,
+    openOfficialPdfModal,
     syncAfterExternalWrite({ mode, refreshInvoiceNumber = false } = {}) {
       if (mode) updateConnectionUI(mode);
       if (refreshInvoiceNumber) computeNextInvoiceNumber();
@@ -2671,38 +1126,25 @@
     async reloadFromBackend(showNotif = false) {
       await loadAllData(showNotif);
     },
-    loadProformaIntoBuilder({ customerCode, lines = [], discount = 0, shipping = 0, note = '' }) {
-      state.invoice.docType = 'proforma';
-      if (customerCode) {
-        selectInvoiceCustomer(customerCode);
-      }
+    loadInvoiceDraftIntoBuilder({ customerCode, lines = [] } = {}) {
+      if (customerCode) state.invoice.selectedCustomerCode = customerCode;
       if (Array.isArray(lines) && lines.length > 0) {
         state.invoice.lines = lines.map((l) => ({
-          id: 'L-' + Math.random().toString(36).slice(2, 9),
-          itemCode: l.itemCode,
-          itemName: l.itemName,
-          unit: l.unit,
-          unitPrice: l.unitPrice,
-          branches: l.isPort ? l.branches : 1,
-          portsPerBranch: l.isPort ? l.holesPerBranch : 1,
-          qty: l.isPort ? l.totalQty : l.qty
+          itemCode: l.code || l.itemCode || '',
+          itemName: l.name || l.itemName || '',
+          unit: 'عدد',
+          unitPrice: AbanData.parseAmount(l.unitPrice),
+          qty: Math.max(1, Number(l.qty ?? l.totalQty ?? 1) || 1)
         }));
       }
-      if ($('invoice-discount-input')) $('invoice-discount-input').value = String(discount || 0);
-      if ($('invoice-shipping-input')) $('invoice-shipping-input').value = String(shipping || 0);
-      if ($('invoice-notes-input')) $('invoice-notes-input').value = note || '';
       switchView('invoice');
       renderInvoiceBuilder();
     }
   };
 
-  // =========================================================================
-  // INITIALIZE PORTAL
-  // =========================================================================
   document.addEventListener('DOMContentLoaded', () => {
-    initLockScreen();
+    applyTheme(getSavedTheme());
     bindEvents();
-    updateSidebarPill();
     loadAllData(false);
   });
 })();
