@@ -315,7 +315,7 @@
             <tr style="background:#0f766e;color:#fff;">
               <th style="padding:8px;border:1px solid #0f766e;width:44px;">ردیف</th>
               <th style="padding:8px;border:1px solid #0f766e;text-align:right;">شرح کالا</th>
-              <th style="padding:8px;border:1px solid #0f766e;width:140px;">تعداد / حفره</th>
+              <th style="padding:8px;border:1px solid #0f766e;width:120px;">تعداد</th>
               <th style="padding:8px;border:1px solid #0f766e;text-align:left;width:120px;">فی واحد (تومان)</th>
               <th style="padding:8px;border:1px solid #0f766e;text-align:left;width:130px;">جمع کل (تومان)</th>
             </tr>

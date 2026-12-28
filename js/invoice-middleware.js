@@ -184,6 +184,19 @@
     return prev[t.length];
   }
 
+  function toPhoneticSkeletonFa(str) {
+    return normalizeFa(str)
+      .replace(/[عآأإٱ]/g, 'ا')
+      .replace(/ا+/g, 'ا')
+      .replace(/[ح]/g, 'ه')
+      .replace(/[صث]/g, 'س')
+      .replace(/[ذضظ]/g, 'ز')
+      .replace(/[ط]/g, 'ت')
+      .replace(/[غ]/g, 'ق')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
   function isTokenFuzzyMatch(a, b) {
     if (!a || !b) return false;
     if (a === b) return true;
@@ -192,6 +205,13 @@
     const d = levenshteinDistance(a, b);
     if (maxLen <= 5) return d === 1;
     return d <= 2;
+  }
+
+  function getPhoneticDistance(a, b) {
+    const pa = toPhoneticSkeletonFa(a).replace(/\s+/g, '');
+    const pb = toPhoneticSkeletonFa(b).replace(/\s+/g, '');
+    if (!pa || !pb) return 99;
+    return levenshteinDistance(pa, pb);
   }
 
   // =========================================================================
@@ -476,27 +496,47 @@
         score = 540 + qCore.length * 10;
         reason = 'substring';
       }
-      // Tier 5: Partial exact + close fuzzy token fallback (handles small voice/ASR typos)
+      // Tier 5: Partial exact + close fuzzy + phonetic ASR fallback (handles voice mishearings like عابدانی/آبدانی/عابدینی/آبانی)
       else if (qTokens.length > 0) {
         let exactMatches = 0;
         let fuzzyMatches = 0;
-        for (const qt of qTokens) {
+        let phoneticMatches = 0;
+        // Strip accidental self-brand ASR bleed ("آبان کلکتور" -> "آبان") when matching a customer
+        const cleanedQTokens = qTokens.filter((t) => t !== 'کلکتور');
+        const effectiveQTokens = cleanedQTokens.length > 0 ? cleanedQTokens : qTokens;
+
+        for (const qt of effectiveQTokens) {
           if (seg.coreTokens.includes(qt)) {
             exactMatches += 1;
           } else if (seg.coreTokens.some((ct) => isTokenFuzzyMatch(qt, ct))) {
             fuzzyMatches += 1;
+          } else if (
+            qt.length >= 4 &&
+            seg.coreTokens.some((ct) => {
+              if (ct.length < 4) return false;
+              const pa = toPhoneticSkeletonFa(qt).replace(/\s+/g, '');
+              const pb = toPhoneticSkeletonFa(ct).replace(/\s+/g, '');
+              const pd = levenshteinDistance(pa, pb);
+              const maxL = Math.max(pa.length, pb.length);
+              return pd === 0 || (maxL >= 5 && pd <= 1) || (maxL >= 6 && pd <= 2 && Math.abs(pa.length - pb.length) <= 2);
+            })
+          ) {
+            phoneticMatches += 1;
           }
         }
-        if (exactMatches > 0 || fuzzyMatches > 0) {
-          const allMatched = exactMatches + fuzzyMatches === qTokens.length;
+        if (exactMatches > 0 || fuzzyMatches > 0 || phoneticMatches > 0) {
+          const allMatched = exactMatches + fuzzyMatches + phoneticMatches === effectiveQTokens.length;
           if (allMatched && exactMatches >= 1) {
-            score = 440 + exactMatches * 35 + fuzzyMatches * 15;
+            score = 440 + exactMatches * 35 + fuzzyMatches * 15 + phoneticMatches * 12;
             reason = 'token_fuzzy_all';
           } else if (allMatched && fuzzyMatches >= 1 && qCore.length >= 4) {
             score = 360 + fuzzyMatches * 25;
             reason = 'fuzzy_all';
+          } else if (allMatched && phoneticMatches >= 1 && qCore.length >= 4) {
+            score = 310 + phoneticMatches * 20;
+            reason = 'phonetic_asr';
           } else if (exactMatches > 0) {
-            const matchRatio = exactMatches / qTokens.length;
+            const matchRatio = exactMatches / effectiveQTokens.length;
             score = Math.round(140 + matchRatio * 120);
             reason = 'partial_token';
           }
@@ -569,8 +609,12 @@
       };
     }
 
+    const isPhoneticAsr = top.reason === 'phonetic_asr';
     return {
-      best: top.customer,
+      best: isPhoneticAsr ? null : top.customer,
+      suggestion: isPhoneticAsr ? top.customer : null,
+      needsConfirmation: isPhoneticAsr,
+      confirmQuestionFa: isPhoneticAsr ? `منظورت «${top.name}» (${top.code}) است؟` : null,
       exact: top.score >= 920,
       ambiguous: false,
       score: top.score,
@@ -717,7 +761,7 @@
     let res = matchCustomers(queryName, state.customers || [], { code });
     let refreshedFromSheet = false;
 
-    if (!res.best && !res.ambiguous && (queryName || code)) {
+    if (!res.best && !res.ambiguous && !res.needsConfirmation && (queryName || code)) {
       const ref = await maybeRefreshSheet({ refreshFn, getStateFn, now });
       if (ref.refreshed && ref.state) {
         state = ref.state;
@@ -734,7 +778,7 @@
     let res = matchCatalogItem(queryName, state.items || [], { code });
     let refreshedFromSheet = false;
 
-    if (!res.best && !res.ambiguous && (queryName || code)) {
+    if (!res.best && !res.ambiguous && !res.needsConfirmation && (queryName || code)) {
       const ref = await maybeRefreshSheet({ refreshFn, getStateFn, now });
       if (ref.refreshed && ref.state) {
         state = ref.state;
@@ -951,6 +995,19 @@
           debt: parseAmount(c.customer?.['مانده بدهی فعلی (تومان)'])
         }))
       });
+    } else if (customerMatch && customerMatch.needsConfirmation && customerMatch.suggestion) {
+      const s = customerMatch.suggestion;
+      ambiguities.push({
+        field: 'customer',
+        type: 'confirm_suggestion',
+        query: customerQuery,
+        confirmQuestionFa: customerMatch.confirmQuestionFa || `منظورت «${s['نام مشتری']}» است؟`,
+        candidates: [{
+          code: s['کد مشتری'] || '',
+          name: s['نام مشتری'] || '',
+          debt: parseAmount(s['مانده بدهی فعلی (تومان)'])
+        }]
+      });
     } else if (customerMatch && customerMatch.best) {
       const c = customerMatch.best;
       resolvedCustomer = {
@@ -1050,7 +1107,9 @@
 
     if (ambiguities.length > 0) {
       const firstAmb = ambiguities[0];
-      if (firstAmb.field === 'customer') {
+      if (firstAmb.type === 'confirm_suggestion' && firstAmb.confirmQuestionFa) {
+        nextQuestionFa = firstAmb.confirmQuestionFa;
+      } else if (firstAmb.field === 'customer') {
         const listStr = firstAmb.candidates
           .map((c, idx) => `${toPersianDigits(idx + 1)}) ${c.name} (${c.code})`)
           .join(' — ');
@@ -1069,7 +1128,9 @@
         const q = firstMissing.slice('customer_not_found:'.length);
         nextQuestionFa = `مشتری «${q}» حتی پس از بررسی لیست زنده پیدا نشد؛ نام دقیق‌تر یا کد مشتری را می‌فرمایید؟`;
       } else if (firstMissing === 'items') {
-        nextQuestionFa = 'کدام کالاها و به چه تعدادی در فاکتور ثبت شوند؟';
+        nextQuestionFa = resolvedCustomer
+          ? `مشتری «${resolvedCustomer.name}» انتخاب شد؛ چه کالاهایی و چند عدد بزنم؟`
+          : 'کدام کالاها و به چه تعدادی در فاکتور ثبت شوند؟';
       } else if (firstMissing.startsWith('item_not_found:')) {
         const q = firstMissing.slice('item_not_found:'.length);
         nextQuestionFa = `کالای «${q}» در نرخ‌نامه پیدا نشد؛ از کالاهای رسمی (کلکتور، بالاتنه، مغزی، دنباله، تبدیل، درپوش کلکتور) کدام مد نظرتان است؟`;
@@ -1256,6 +1317,7 @@
     formatToman,
     normalizeFa,
     normalizeCompact,
+    toPhoneticSkeletonFa,
     stripHonorifics,
     levenshteinDistance,
     parsePersianNumberTokens,

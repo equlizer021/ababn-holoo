@@ -37,6 +37,7 @@
     vadLastSoundAt: 0,
     pendingActions: new Map(),
     lastPendingActionId: null,
+    pendingInvoiceDraft: null,
     lastFileContext: null,
     recentHistory: []
   };
@@ -1686,6 +1687,20 @@
         })
         .join('');
 
+      const pdfPreviewHtml = (typeof AbanPdfTools !== 'undefined' && typeof AbanPdfTools.buildInvoicePrintHtml === 'function')
+        ? `<div class="ai-pdf-preview-frame" style="margin-top:8px;border:1px solid var(--border-strong, #3d4754);border-radius:8px;overflow:auto;max-height:360px;background:#ffffff;">${AbanPdfTools.buildInvoicePrintHtml({
+            invoiceNo: plan.invoiceNumber,
+            date: plan.date,
+            customerName: plan.customerNameFallback,
+            isProforma: isPro,
+            lines: plan.lines,
+            totalAmount: plan.totalAmount,
+            previousBalance: plan.prevBalance,
+            newBalance: plan.newBalance,
+            note: plan.note
+          })}</div>`
+        : '';
+
       detailsHtml = `
         <div class="ai-kv-row"><span>تاریخ سند:</span><strong>${AbanData.toPersianDigits(plan.date)}</strong></div>
         <div class="ai-lines-box">${linesHtml}</div>
@@ -1698,6 +1713,7 @@
             : ''
         }
         ${plan.note ? `<div class="ai-kv-row"><span>توضیح:</span><span>${escapeHtml(plan.note)}</span></div>` : ''}
+        ${pdfPreviewHtml}
       `;
     } else if (plan.intent === 'payment') {
       badgeText = 'ثبت واریزی / دریافت وجه';
@@ -1756,14 +1772,19 @@
 
     if (plan.requiresConfirmation) {
       aiState.pendingActions.set(actionId, plan);
+      aiState.lastPendingActionId = actionId;
+      const pdfBtnHtml = (plan.intent === 'invoice' && typeof AbanPdfTools !== 'undefined' && typeof AbanPdfTools.exportInvoicePdf === 'function')
+        ? `<button type="button" class="btn btn-cyan btn-sm" data-ai-pdf="${actionId}">چاپ / PDF</button>`
+        : '';
       footerHtml = `
         <div class="ai-card-actions" id="ai-actions-${actionId}">
           <button type="button" class="btn btn-emerald btn-sm" data-ai-confirm="${actionId}">
-            ✅ تأیید و ثبت
+            تأیید و ثبت
           </button>
-          ${rawTranscript ? `<button type="button" class="btn btn-ghost btn-sm" data-ai-edit="${actionId}">✏️ ویرایش</button>` : ''}
+          ${pdfBtnHtml}
+          ${rawTranscript ? `<button type="button" class="btn btn-ghost btn-sm" data-ai-edit="${actionId}">ویرایش</button>` : ''}
           <button type="button" class="btn btn-danger-ghost btn-sm" data-ai-cancel="${actionId}">
-            ❌ لغو
+            لغو
           </button>
         </div>
       `;
@@ -1794,7 +1815,25 @@
 
     // Bind Confirm / Cancel / Proforma buttons
     const confirmBtn = wrap.querySelector(`[data-ai-confirm="${actionId}"]`);
+    const pdfBtn = wrap.querySelector(`[data-ai-pdf="${actionId}"]`);
     const editBtn = wrap.querySelector(`[data-ai-edit="${actionId}"]`);
+    if (pdfBtn) {
+      pdfBtn.addEventListener('click', () => {
+        if (typeof AbanPdfTools !== 'undefined' && typeof AbanPdfTools.exportInvoicePdf === 'function') {
+          AbanPdfTools.exportInvoicePdf({
+            invoiceNo: plan.invoiceNumber,
+            date: plan.date,
+            customerName: plan.customerNameFallback,
+            isProforma: plan.intent === 'proforma',
+            lines: plan.lines,
+            totalAmount: plan.totalAmount,
+            previousBalance: plan.prevBalance,
+            newBalance: plan.newBalance,
+            note: plan.note
+          });
+        }
+      });
+    }
     if (editBtn) {
       editBtn.addEventListener('click', () => {
         const input = $('ai-text-input');
@@ -2149,16 +2188,39 @@
 
     let userBubbleRendered = false;
 
-    // Stage 2.5: Deterministic Invoice Middleware (zero LLM guessing / math for invoice commands!)
-    if (typeof window.AbanInvoiceMiddleware !== 'undefined' && window.AbanInvoiceMiddleware.isInvoiceCommand(text)) {
+    // Stage 2.5: Deterministic Invoice Middleware (handles full invoice commands AND pending-customer item follow-ups!)
+    const mw = typeof window.AbanInvoiceMiddleware !== 'undefined' ? window.AbanInvoiceMiddleware : null;
+    const hasPendingCustomerDraft = Boolean(
+      aiState.pendingInvoiceDraft &&
+      aiState.pendingInvoiceDraft.customer &&
+      (Date.now() - (aiState.pendingInvoiceDraft.updatedAt || 0)) < 5 * 60 * 1000
+    );
+    const isFollowUpWithItems = Boolean(
+      mw &&
+      hasPendingCustomerDraft &&
+      mw.extractItemsFromText(text, appStateEarly.items || []).items.length > 0
+    );
+    const isDirectInvoiceCmd = Boolean(mw && mw.isInvoiceCommand(text));
+
+    if (mw && (isDirectInvoiceCmd || isFollowUpWithItems)) {
       aiState.isBusy = true;
       appendUserBubble(text, fromVoice);
       userBubbleRendered = true;
       setOrbState('thinking');
-      const loader = appendLoadingBubble('در حال تطبیق دقیق مشتری، اقلام و محاسبه فاکتور...');
+      const loader = appendLoadingBubble('در حال تطبیق دقیق مشتری، اقلام و آماده‌سازی پیش‌نمایش PDF فاکتور...');
       try {
         const currentAppState = window.AbanApp ? window.AbanApp.getState() : appStateEarly;
-        const draft = await window.AbanInvoiceMiddleware.parseInvoiceRequest(text, currentAppState);
+        const draft = isFollowUpWithItems && !isDirectInvoiceCmd
+          ? await mw.resolveStructuredInvoice(
+              {
+                intent: aiState.pendingInvoiceDraft.intent || 'invoice',
+                customerCode: aiState.pendingInvoiceDraft.customer.code || '',
+                customerName: aiState.pendingInvoiceDraft.customer.name || '',
+                itemsText: text
+              },
+              currentAppState
+            )
+          : await mw.parseInvoiceRequest(text, currentAppState);
         loader.remove();
         pushRecentHistory('user', text);
         syncLiveContext(`[پیام جدید کاربر در چت]: ${text}`);
@@ -2176,10 +2238,11 @@
         }
 
         if (draft.ok) {
+          aiState.pendingInvoiceDraft = null;
           const freshState = window.AbanApp ? window.AbanApp.getState() : currentAppState;
           const plan = buildPlanFromMiddlewareDraft(draft, freshState);
           renderPlanCard(plan, freshState, text);
-          pushRecentHistory('assistant', draft.previewSummaryFa || 'پیش‌نمایش فاکتور آماده شد.');
+          pushRecentHistory('assistant', draft.previewSummaryFa || 'پیش‌نمایش PDF فاکتور آماده شد.');
           if (typeof AbanBrain !== 'undefined') {
             const verifiedPlan = AbanBrain.verifyOutput({ text: plan.title || '', plan, appState: freshState });
             appendBrainReport({
@@ -2197,7 +2260,16 @@
           return;
         }
 
-        // If invoice command has a clear single missing field (e.g. customer not found or missing items/qty), ask ONLY that question
+        // If customer was matched but items are still missing, remember customer for the very next message!
+        if (draft.customer && draft.missingFields.includes('items')) {
+          aiState.pendingInvoiceDraft = {
+            customer: draft.customer,
+            intent: draft.intent || 'invoice',
+            updatedAt: Date.now()
+          };
+        }
+
+        // Ask ONLY the single crisp missing question
         if (draft.nextQuestionFa && (draft.customer || draft.items.length > 0 || draft.missingFields.some((f) => f.startsWith('customer_not_found:')))) {
           appendBotStatusBubble(draft.nextQuestionFa, false);
           pushRecentHistory('assistant', draft.nextQuestionFa);
@@ -2661,6 +2733,7 @@
     const body = $('ai-chat-messages');
     if (!body) return;
     aiState.pendingActions.clear();
+    aiState.pendingInvoiceDraft = null;
     body.innerHTML = `
       <div class="ai-msg ai-msg-bot">
         <div class="ai-bubble-bot">
@@ -3033,10 +3106,24 @@
         diffHtml = `<div class="ai-kv-row"><span>ردیف:</span><strong>#${proposal.txIndex} — ${escapeHtml(proposal.transaction?.['نام مشتری'] || '—')}</strong></div>
           <div class="ai-kv-row"><span>مبلغ:</span><strong style="color:#fda4af;">${AbanData.formatToman(AbanData.parseAmount(proposal.transaction?.['مبلغ (تومان)']))}</strong></div>`;
       } else if (proposal.intent === 'invoice') {
-        badgeText = '🧾 صدور فاکتور فروش';
+        badgeText = 'صدور فاکتور فروش';
+        const livePdfHtml = (typeof AbanPdfTools !== 'undefined' && typeof AbanPdfTools.buildInvoicePrintHtml === 'function')
+          ? `<div class="ai-pdf-preview-frame" style="margin-top:8px;border:1px solid var(--border-strong, #3d4754);border-radius:8px;overflow:auto;max-height:340px;background:#ffffff;">${AbanPdfTools.buildInvoicePrintHtml({
+              invoiceNo: proposal.invoiceNumber,
+              date: proposal.date,
+              customerName: proposal.customerName,
+              isProforma: false,
+              lines: proposal.lines || [],
+              totalAmount: proposal.totalAmount,
+              previousBalance: proposal.prevBalance,
+              newBalance: proposal.newBalance,
+              note: proposal.note || ''
+            })}</div>`
+          : '';
         diffHtml = `<div class="ai-kv-row"><span>مشتری:</span><strong>${escapeHtml(proposal.customerName)}</strong></div>
           <div class="ai-kv-row"><span>مبلغ کل:</span><strong>${AbanData.formatToman(proposal.totalAmount)}</strong></div>
-          <div class="ai-diff-row"><span>${AbanData.formatToman(proposal.prevBalance)}</span><span>←</span><strong>${AbanData.formatToman(proposal.newBalance)}</strong></div>`;
+          <div class="ai-diff-row"><span>${AbanData.formatToman(proposal.prevBalance)}</span><span>←</span><strong>${AbanData.formatToman(proposal.newBalance)}</strong></div>
+          ${livePdfHtml}`;
       }
 
       const card = document.createElement('div');

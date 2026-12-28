@@ -410,7 +410,22 @@
     ];
   }
 
-  function buildSetupMessage(modelId, assistantName = 'عمو حسابدار') {
+  function buildCustomerGlossaryText(customers = []) {
+    const list = Array.isArray(customers) ? customers : [];
+    const entries = list
+      .slice(0, 60)
+      .map((c) => {
+        const name = String(c['نام مشتری'] || '').trim();
+        const code = String(c['کد مشتری'] || '').trim();
+        return name ? (code ? `${name} [${code}]` : name) : '';
+      })
+      .filter(Boolean);
+    if (!entries.length) return '';
+    return `واژه‌نامه نام واقعی مشتریان (در تشخیص صدا اولویت مطلق با این اسامی است؛ هرگز نام مشتری مثل «عابدانی» را با نام فروشگاه «آبان کلکتور» اشتباه نگیر): ${entries.join('، ')}.`;
+  }
+
+  function buildSetupMessage(modelId, assistantName = 'عمو حسابدار', { customers = [] } = {}) {
+    const customerGlossary = buildCustomerGlossaryText(customers);
     return {
       setup: {
         model: modelId,
@@ -437,13 +452,15 @@
                 `تو «${assistantName}»، دستیار هوشمند صوتی حسابداری «آبان کلکتور» هستی.`,
                 'همیشه به فارسی کوتاه، روان، محاوره‌ای محترمانه و دقیق صحبت کن.',
                 'محصولات رسمی فقط با واحد «عدد» هستند (بدون تعداد حفره): کلکتور، بالاتنه، مغزی، دنباله، تبدیل، درپوش کلکتور.',
+                customerGlossary,
+                'هرگز در حلقه «دوباره بگو» نیفت! اگر نام مشتری نزدیک به یکی از مشتریان لیست بود یا ابزار وضعیت confirm_suggestion برگرداند، مستقیم همان سوال تایید (مثلاً «منظورت جناب عابدانی (مهر اتصال) است؟») را بپرس.',
                 'هرگز حساب‌وکتاب فاکتور یا مانده را خودت انجام نده و هرگز بدون بررسی list_customers یا get_customer_balance نگو «همچین مشتری نداریم».',
                 'برای صدور فاکتور، نام مشتری و شرح اقلام گفته‌شده را مستقیم به ابزار propose_create_invoice بده تا مغز واسط قیمت‌ها و جمع کل را دقیق حساب کند.',
-                'اگر ابزار وضعیت ambiguous یا needs_info برگرداند، دقیقاً همان یک سوال (nextQuestionFa) را بپرس و حدس نزن.',
+                'اگر ابزار وضعیت ambiguous، confirm_suggestion یا needs_info برگرداند، دقیقاً همان یک سوال (nextQuestionFa) را بپرس و حدس نزن.',
                 'اگر ابزار وضعیت pending_confirmation برگرداند، خلاصه دقیق پیش‌نمایش (جمع کل و مانده قبل و بعد) را بخوان و بپرس «آیا تایید می‌کنید ثبت شود؟».',
                 'فقط پس از تایید صریح کاربر («تایید»، «باشه ثبت کن»، «آره») ابزار confirm_pending_action و در صورت لغو، cancel_pending_action را صدا بزن.',
                 'برای بررسی فایل آپلودشده یا وضعیت سایت حتماً از get_last_uploaded_file یا get_site_state استفاده کن و هرگز نگو «نمی‌بینم» یا «دسترسی ندارم».'
-              ].join(' ')
+              ].filter(Boolean).join(' ')
             }
           ]
         },
@@ -518,6 +535,22 @@
     };
   }
 
+  function buildConfirmSuggestionResponse(query, res) {
+    const s = res.suggestion;
+    const code = s?.['کد مشتری'] || '';
+    const name = s?.['نام مشتری'] || '';
+    const q = res.confirmQuestionFa || `منظورت «${name}» است؟`;
+    return {
+      ok: false,
+      status: 'confirm_suggestion',
+      query,
+      suggestedCustomerCode: code,
+      suggestedCustomerName: name,
+      nextQuestionFa: q,
+      error: q
+    };
+  }
+
   async function executeLiveTool(name, args = {}, appState = {}) {
     let liveState = appState || {};
     const customers = Array.isArray(liveState.customers) ? liveState.customers : [];
@@ -532,6 +565,7 @@
       const rawQ = String(args.customerName || args.customer_name || '').trim();
       const res = await resolveLiveCustomer(rawQ, liveState);
       if (res.ambiguous) return buildAmbiguousCustomerResponse(rawQ, res.candidates);
+      if (res.needsConfirmation && res.suggestion) return buildConfirmSuggestionResponse(rawQ, res);
       if (!res.best) return { ok: false, status: 'not_found', refreshedFromSheet: res.refreshedFromSheet, error: `مشتری «${rawQ}» پیدا نشد.` };
       const found = res.best;
       return {
@@ -699,9 +733,10 @@
         );
 
         if (draft.ambiguities.length > 0) {
+          const isSuggestion = draft.ambiguities[0]?.type === 'confirm_suggestion';
           return {
             ok: false,
-            status: 'ambiguous',
+            status: isSuggestion ? 'confirm_suggestion' : 'ambiguous',
             ambiguities: draft.ambiguities,
             candidates: draft.ambiguities[0]?.candidates || [],
             nextQuestionFa: draft.nextQuestionFa,
@@ -1284,7 +1319,8 @@
           const assistantName = (typeof AbanAPI !== 'undefined' && AbanAPI.getAssistantName)
             ? AbanAPI.getAssistantName()
             : 'عمو حسابدار';
-          ws.send(JSON.stringify(buildSetupMessage(modelId, assistantName)));
+          const initialState = session.callbacks.getAppState ? session.callbacks.getAppState() : {};
+          ws.send(JSON.stringify(buildSetupMessage(modelId, assistantName, { customers: initialState.customers || [] })));
 
           if (typeof navigator !== 'undefined' && navigator.mediaDevices?.getUserMedia) {
             const stream = await navigator.mediaDevices.getUserMedia({
