@@ -41,15 +41,262 @@
     return out;
   }
 
+  const CUSTOMER_HONORIFICS = new Set([
+    'اقای', 'اقا', 'جناب', 'سرکار', 'خانم', 'خانوم', 'دکتر', 'مهندس', 'استاد',
+    'حاج', 'حاجی', 'حاجیه', 'کربلایی', 'سید', 'سیده', 'شیخ', 'برادر', 'خواهر',
+    'فروشگاه', 'شرکت', 'بازرگانی', 'مجموعه', 'گروه', 'کارگاه', 'تولیدی',
+    'صنایع', 'تاسیسات', 'پخش', 'انبار', 'دفتر', 'ابان', 'ابزار'
+  ]);
+
   function normalizeBaseFa(str) {
     return toLatinDigits(str)
-      .replace(/ي/g, 'ی')
+      .replace(/[آأإٱ]/g, 'ا')
+      .replace(/[يىئ]/g, 'ی')
       .replace(/ك/g, 'ک')
       .replace(/ة/g, 'ه')
-      .replace(/\u200c/g, ' ')
-      .replace(/[ًٌٍَُِّْ]/g, '')
+      .replace(/ؤ/g, 'و')
+      .replace(/\u0640/g, '')
+      .replace(/[ًٌٍَُِّْٰ]/g, '')
+      .replace(/[\u200c\u200d\u200e\u200f\ufeff]/g, ' ')
+      .replace(/[()\[\]{}«»"'`،,؛;:.!?؟\-–—_\\/|]+/g, ' ')
       .replace(/\s+/g, ' ')
-      .trim();
+      .trim()
+      .toLowerCase();
+  }
+
+  function stripHonorifics(str) {
+    const norm = normalizeBaseFa(str);
+    if (!norm) return '';
+    const tokens = norm.split(' ').filter(Boolean);
+    const filtered = tokens.filter((t) => !CUSTOMER_HONORIFICS.has(t));
+    return (filtered.length > 0 ? filtered : tokens).join(' ');
+  }
+
+  function levenshteinDistance(a, b) {
+    const s = String(a || '');
+    const t = String(b || '');
+    if (s === t) return 0;
+    if (!s.length) return t.length;
+    if (!t.length) return s.length;
+    const prev = new Array(t.length + 1);
+    const curr = new Array(t.length + 1);
+    for (let j = 0; j <= t.length; j += 1) prev[j] = j;
+    for (let i = 1; i <= s.length; i += 1) {
+      curr[0] = i;
+      for (let j = 1; j <= t.length; j += 1) {
+        const cost = s[i - 1] === t[j - 1] ? 0 : 1;
+        curr[j] = Math.min(curr[j - 1] + 1, prev[j] + 1, prev[j - 1] + cost);
+      }
+      for (let j = 0; j <= t.length; j += 1) prev[j] = curr[j];
+    }
+    return prev[t.length];
+  }
+
+  function extractCustomerSegments(rawName) {
+    const raw = String(rawName || '');
+    const parenParts = [];
+    const mainRaw = raw.replace(/\(([^)]*)\)/g, (_, inner) => {
+      if (inner && inner.trim()) parenParts.push(inner.trim());
+      return ' ';
+    });
+    const fullNorm = normalizeBaseFa(raw);
+    const mainNorm = normalizeBaseFa(mainRaw);
+    const fullCore = stripHonorifics(raw);
+    const mainCore = stripHonorifics(mainRaw);
+    const parenCores = parenParts.map((p) => stripHonorifics(p)).filter(Boolean);
+    const coreTokens = fullCore.split(' ').filter((t) => t.length >= 2);
+    const mainTokens = mainCore.split(' ').filter((t) => t.length >= 2);
+    const parenTokens = parenCores.flatMap((p) => p.split(' ').filter((t) => t.length >= 2));
+    return {
+      fullNorm,
+      mainNorm,
+      fullCore,
+      mainCore,
+      parenCores,
+      coreTokens: [...new Set(coreTokens)],
+      mainTokens: [...new Set(mainTokens)],
+      parenTokens: [...new Set(parenTokens)]
+    };
+  }
+
+  function isTokenFuzzyMatch(a, b) {
+    if (!a || !b) return false;
+    if (a === b) return true;
+    const maxLen = Math.max(a.length, b.length);
+    if (maxLen < 4) return false;
+    const d = levenshteinDistance(a, b);
+    if (maxLen <= 5) return d === 1;
+    return d <= 2;
+  }
+
+  function matchCustomers(queryName, customers = [], { code = '' } = {}) {
+    const list = Array.isArray(customers) ? customers : [];
+    const empty = { best: null, exact: false, ambiguous: false, score: 0, candidates: [] };
+    if (!list.length) return empty;
+
+    // 1. Direct customer code match (explicit code or code-like query e.g. C-113)
+    const rawCode = toLatinDigits(String(code || '')).trim().toUpperCase();
+    const rawQuery = toLatinDigits(String(queryName || '')).trim();
+    const codeLike = /^C[-\s]?\d+$/i.test(rawQuery)
+      ? rawQuery.toUpperCase().replace(/\s+/, '-')
+      : '';
+    const codeToTry = rawCode || codeLike;
+    if (codeToTry) {
+      const normalizedCode = codeToTry.replace(/^C(\d+)$/, 'C-$1');
+      const byCode = list.find((c) => {
+        const cCode = toLatinDigits(String(c['کد مشتری'] || '')).trim().toUpperCase();
+        return cCode === codeToTry || cCode === normalizedCode;
+      });
+      if (byCode) {
+        return {
+          best: byCode,
+          exact: true,
+          ambiguous: false,
+          score: 1200,
+          candidates: [{ customer: byCode, code: byCode['کد مشتری'] || '', name: byCode['نام مشتری'] || '', score: 1200, reason: 'code' }]
+        };
+      }
+    }
+
+    const qNorm = normalizeBaseFa(rawQuery);
+    if (!qNorm) return empty;
+    const qCore = stripHonorifics(rawQuery);
+    const qTokens = [...new Set(qCore.split(' ').filter((t) => t.length >= 2))];
+    if (!qCore) return empty;
+
+    const scored = [];
+    for (const c of list) {
+      const name = String(c['نام مشتری'] || '').trim();
+      if (!name) continue;
+      const seg = extractCustomerSegments(name);
+      if (!seg.fullNorm) continue;
+
+      let score = 0;
+      let reason = '';
+
+      // Tier 1: Exact full normalized match
+      if (seg.fullNorm === qNorm) {
+        score = 1000;
+        reason = 'exact_full';
+      }
+      // Tier 2: Exact match after honorific stripping (main name, full name, or parenthesis alias)
+      else if (
+        seg.mainCore === qCore ||
+        seg.fullCore === qCore ||
+        seg.parenCores.some((p) => p === qCore)
+      ) {
+        score = 900;
+        reason = seg.parenCores.some((p) => p === qCore) ? 'exact_alias' : 'exact_core';
+      }
+      // Tier 3: All query tokens match customer tokens exactly
+      else if (
+        qTokens.length > 0 &&
+        qTokens.every((qt) => seg.coreTokens.includes(qt))
+      ) {
+        const extraTokens = Math.max(0, seg.coreTokens.length - qTokens.length);
+        score = 720 + qTokens.length * 40 - extraTokens * 8;
+        reason = 'all_tokens';
+      }
+      // Tier 4: Substring match on core or alias (min 3 chars to avoid noise)
+      else if (
+        qCore.length >= 3 &&
+        (seg.mainCore.includes(qCore) || seg.parenCores.some((p) => p.includes(qCore)) || seg.fullCore.includes(qCore))
+      ) {
+        score = 520 + qCore.length * 10;
+        reason = 'substring';
+      }
+      // Tier 5: Partial exact token overlap + close fuzzy token fallback
+      else if (qTokens.length > 0) {
+        let exactMatches = 0;
+        let fuzzyMatches = 0;
+        for (const qt of qTokens) {
+          if (seg.coreTokens.includes(qt)) {
+            exactMatches += 1;
+          } else if (seg.coreTokens.some((ct) => isTokenFuzzyMatch(qt, ct))) {
+            fuzzyMatches += 1;
+          }
+        }
+        if (exactMatches > 0 || fuzzyMatches > 0) {
+          const allMatched = exactMatches + fuzzyMatches === qTokens.length;
+          // Require either all tokens matched fuzzily (e.g. slight ASR typo in surname)
+          // or exact match on a distinctive surname/non-short token
+          if (allMatched && exactMatches >= 1) {
+            score = 420 + exactMatches * 35 + fuzzyMatches * 15;
+            reason = 'token_fuzzy_all';
+          } else if (allMatched && fuzzyMatches >= 1 && qCore.length >= 4) {
+            score = 340 + fuzzyMatches * 25;
+            reason = 'fuzzy_all';
+          } else if (exactMatches > 0) {
+            // Partial match (e.g. "علی" in "علی رسایی" and "علی رسولی")
+            // Do NOT let a single mismatched surname falsely win strongly
+            const matchRatio = exactMatches / qTokens.length;
+            score = Math.round(140 + matchRatio * 120);
+            reason = 'partial_token';
+          }
+        }
+      }
+
+      if (score > 0) {
+        scored.push({
+          customer: c,
+          code: c['کد مشتری'] || '',
+          name,
+          score,
+          reason
+        });
+      }
+    }
+
+    if (!scored.length) return empty;
+    scored.sort((a, b) => b.score - a.score);
+
+    const top = scored[0];
+    const second = scored[1] || null;
+    const isTrueFullExact = top.score >= 1000;
+    const isPrefixStrippedExact =
+      top.score === 900 &&
+      top.reason === 'exact_core' &&
+      qTokens.length === 1 &&
+      second &&
+      second.reason === 'all_tokens';
+    const isTiedOrCloseAmbiguous =
+      !isTrueFullExact &&
+      second &&
+      (isPrefixStrippedExact || (top.score < 900 && Math.abs(top.score - second.score) <= 25));
+
+    // For weak partial matches where user gave multiple tokens and one clearly didn't match (e.g. wrong surname)
+    if (qTokens.length >= 2 && top.reason === 'partial_token' && top.score < 320) {
+      return {
+        best: null,
+        exact: false,
+        ambiguous: scored.length > 0,
+        score: top.score,
+        candidates: scored.slice(0, 5)
+      };
+    }
+
+    if (isTiedOrCloseAmbiguous) {
+      return {
+        best: null,
+        exact: false,
+        ambiguous: true,
+        score: top.score,
+        candidates: scored.slice(0, 5)
+      };
+    }
+
+    // If top is a clean exact/core/all_tokens/substring/fuzzy winner
+    return {
+      best: top.customer,
+      exact: top.score >= 900,
+      ambiguous: false,
+      score: top.score,
+      candidates: scored.slice(0, 5)
+    };
+  }
+
+  function findBestCustomer(customers, code, name) {
+    return matchCustomers(name, customers, { code }).best;
   }
 
   function normalizeCollectorTerms(rawText) {
@@ -193,26 +440,12 @@
   }
 
   function findClosestName(queryName, candidates) {
-    const q = normalizeBaseFa(queryName);
-    if (!q || !candidates.length) return null;
-    const tokens = q.split(' ').filter((t) => t.length >= 2);
-    let best = null;
-    let bestScore = 0;
-    for (const c of candidates) {
-      const cn = normalizeBaseFa(c);
-      if (!cn) continue;
-      if (cn === q) return c;
-      let score = 0;
-      if (cn.includes(q) || q.includes(cn)) score += 3;
-      for (const tk of tokens) {
-        if (cn.includes(tk)) score += 1;
-      }
-      if (score > bestScore) {
-        bestScore = score;
-        best = c;
-      }
-    }
-    return bestScore >= 1 ? best : null;
+    if (!queryName || !candidates.length) return null;
+    const fakeCustomers = candidates.map((name) => ({ 'نام مشتری': name }));
+    const res = matchCustomers(queryName, fakeCustomers);
+    if (res.best) return res.best['نام مشتری'];
+    if (res.candidates && res.candidates.length) return res.candidates[0].name;
+    return null;
   }
 
   function verifyOutput({ text = '', plan = null, appState = {}, spokenText = '' } = {}) {
@@ -230,9 +463,12 @@
       if (plan.customerName || (plan.customer && plan.customer['نام مشتری'])) {
         checks.push('entity_customer');
         const cName = String(plan.customerName || plan.customer['نام مشتری'] || '').trim();
-        const exact = custNames.find((n) => normalizeBaseFa(n) === normalizeBaseFa(cName));
+        const matchedCust = matchCustomers(cName, customers);
+        const exact = matchedCust.best ? matchedCust.best['نام مشتری'] : null;
         if (!exact && custNames.length > 0) {
-          const suggestion = findClosestName(cName, custNames);
+          const suggestion = matchedCust.candidates.length
+            ? matchedCust.candidates[0].name
+            : findClosestName(cName, custNames);
           warnings.push(
             suggestion
               ? `مشتری «${cName}» دقیقاً در لیست نیست (نزدیک‌ترین مورد: «${suggestion}»).`
@@ -612,6 +848,11 @@
     buildBrainReportHtml,
     getLastReport,
     resetDedup,
-    normalizeCollectorTerms
+    normalizeCollectorTerms,
+    normalizeBaseFa,
+    stripHonorifics,
+    levenshteinDistance,
+    matchCustomers,
+    findBestCustomer
   };
 })();
