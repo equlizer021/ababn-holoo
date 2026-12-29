@@ -472,10 +472,10 @@ window.AbanAPI = (function () {
   }
 
   // API 3: addItem
-  async function addItem({ name, unit, price, date }, currentItems = []) {
+  async function addItem({ name, unit, price, date, isHoleBased = false, variants = null }, currentItems = []) {
     const cleanPrice = AbanData.parseAmount(price);
     const cleanDate = date || AbanData.getTodayJalali();
-    const cleanUnit = unit === 'حفره' ? 'حفره' : 'عدد';
+    const cleanUnit = String(unit || 'عدد').trim() || 'عدد';
 
     const pool = currentItems.length ? currentItems : loadDemoStorage().items;
     const maxNum = pool.reduce((max, item) => {
@@ -493,13 +493,19 @@ window.AbanAPI = (function () {
     };
 
     try {
-      const remote = await callRemote('addItem', {
+      const remotePayload = {
         code: generatedCode,
         name: newItemObj['نام کالا / خدمات'],
         unit: cleanUnit,
         price: cleanPrice,
-        date: cleanDate
-      });
+        date: cleanDate,
+        isHoleBased: Boolean(isHoleBased)
+      };
+      if (Array.isArray(variants) && variants.length > 0) {
+        remotePayload.variants = variants;
+        remotePayload.variantsJson = JSON.stringify(variants);
+      }
+      const remote = await callRemote('addItem', remotePayload);
       if (remote && remote.code) {
         newItemObj['کد کالا'] = remote.code;
       }

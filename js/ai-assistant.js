@@ -381,11 +381,12 @@
       return;
     }
 
-    // For voice invoice commands, route DIRECTLY into «صدور فاکتور» (no auto-record, no chat card lock-in!)
+    // For BOTH voice and chat invoice commands: NEVER ask disambiguation questions!
+    // Always pick the highest-scoring customer & all detected items and open Invoice Builder directly for user review.
     const extractedItemsPreview = mw.extractItemsFromText(text, appState.items || []).items;
-    const isVoiceInvoiceRoute = fromVoice && (mw.isInvoiceCommand(text) || extractedItemsPreview.length > 0);
+    const isDirectInvoiceRoute = mw.isInvoiceCommand(text) || extractedItemsPreview.length > 0;
 
-    if (!isVoiceInvoiceRoute) {
+    if (!isDirectInvoiceRoute) {
       openChatSheet();
       appendUserMessage(text, fromVoice);
     }
@@ -393,32 +394,46 @@
 
     aiState.isBusy = true;
     try {
-      if (isVoiceInvoiceRoute) {
+      if (isDirectInvoiceRoute) {
         const draft = await mw.parseInvoiceRequest(text, appState);
-        const hasMultiAmbiguity = draft.ambiguities.some((a) => a.type !== 'confirm_suggestion');
-        const suggestedCustomerCode =
+        // Always take exact/best customer, or highest-scoring candidate if multiple similar names exist
+        const bestCustomerCode =
           draft.customer?.code ||
-          draft.ambiguities.find((a) => a.field === 'customer' && a.type === 'confirm_suggestion')?.candidates?.[0]?.code ||
+          draft.ambiguities.find((a) => a.field === 'customer')?.candidates?.[0]?.code ||
           '';
 
-        if (!hasMultiAmbiguity && (draft.items.length > 0 || suggestedCustomerCode)) {
-          aiState.pendingInvoiceDraft = null;
-          closeChatSheet();
-          if (window.AbanApp && typeof window.AbanApp.loadInvoiceDraftIntoBuilder === 'function') {
-            window.AbanApp.loadInvoiceDraftIntoBuilder({
-              customerCode: suggestedCustomerCode,
-              lines: draft.items,
-              fromVoice: true
-            });
-            window.AbanApp.showToast('پیش‌نویس از ویس آماده شد · قبل از ثبت بررسی کنید', 'info');
-            return;
-          }
-        }
-        // Fallback to chat only if genuine multi-candidate ambiguity exists
-        openChatSheet();
-        appendUserMessage(text, true);
-        if (draft.nextQuestionFa) {
-          appendBotMessage(draft.nextQuestionFa);
+        // Normalize detected items (default qty to 1 if ASR dropped a number so user can easily edit it in builder)
+        const readyLines = (draft.items || []).map((it) => {
+          const safeQty = Math.max(1, Number(it.qty) || 1);
+          const unitPrice = AbanData.parseAmount(it.unitPrice);
+          const grossTotal = safeQty * unitPrice;
+          const discountPercent = Math.min(100, Math.max(0, Number(it.discountPercent) || 0));
+          const discountAmount = discountPercent > 0 ? Math.round((grossTotal * discountPercent) / 100) : 0;
+          return {
+            ...it,
+            qty: safeQty,
+            unitPrice,
+            grossTotal,
+            discountPercent,
+            discountAmount,
+            lineTotal: Math.max(0, grossTotal - discountAmount)
+          };
+        });
+
+        aiState.pendingInvoiceDraft = null;
+        closeChatSheet();
+        if (window.AbanApp && typeof window.AbanApp.loadInvoiceDraftIntoBuilder === 'function') {
+          window.AbanApp.loadInvoiceDraftIntoBuilder({
+            customerCode: bestCustomerCode,
+            lines: readyLines,
+            fromVoice: Boolean(fromVoice)
+          });
+          window.AbanApp.showToast(
+            fromVoice
+              ? 'پیش‌نویس از ویس آماده شد · قبل از ثبت بررسی کنید'
+              : 'پیش‌نویس فاکتور آماده شد · قبل از ثبت بررسی کنید',
+            'info'
+          );
           return;
         }
       }

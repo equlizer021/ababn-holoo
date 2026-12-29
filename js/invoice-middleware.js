@@ -25,7 +25,7 @@
   const OFFICIAL_PRODUCT_PATTERNS = [
     {
       canonical: 'درپوش کلکتور',
-      aliases: ['درپوش کلکتور', 'در پوش کلکتور', 'درپوش', 'در پوش', 'سرپوش کلکتور', 'سرپوش']
+      aliases: ['درپوش کلکتور', 'در پوش کلکتور', 'در پوچ کلکتور', 'درپوچ کلکتور', 'درپوش', 'در پوش', 'در پوچ', 'درپوچ', 'سرپوش کلکتور', 'سرپوش']
     },
     {
       canonical: 'کلکتور',
@@ -37,7 +37,7 @@
     },
     {
       canonical: 'مغزی',
-      aliases: ['مغزی', 'مغزی برنجی']
+      aliases: ['مغزی', 'مقزی', 'مغزی برنجی']
     },
     {
       canonical: 'دنباله',
@@ -932,7 +932,14 @@
       let variantLabel = '';
       let variantPrice = 0;
       let holeCount = 0;
-      const isCollector = matchedTerm.canonical === 'کلکتور';
+      const isCollector =
+        matchedTerm.canonical === 'کلکتور' ||
+        Boolean(
+          typeof globalScope !== 'undefined' &&
+          globalScope.AbanData &&
+          typeof globalScope.AbanData.isCollectorProduct === 'function' &&
+          globalScope.AbanData.isCollectorProduct(matchedTerm.canonical)
+        );
 
       const productVariants =
         typeof globalScope !== 'undefined' &&
@@ -1088,24 +1095,41 @@
     const codeMatch = toLatinDigits(remainingText).match(/\bC[-\s]?(\d+)\b/i);
     if (codeMatch) return `C-${codeMatch[1]}`;
 
-    // Strip common invoice command boilerplate tokens (Unicode-safe token filtering)
+    // 1. Cut trailing clause words and everything after them!
+    // First isolate slice after customer preposition if present (e.g. "فاکتور به علی رسایی برام بزن که توش...")
+    const prepMatch = s.match(/(?:^|\s)(?:به نام|بنام|برای|واسه|به)\s+(.+)$/);
+    let candidateSlice = prepMatch ? prepMatch[1].trim() : s;
+
+    // Truncate at first trailing clause marker (که، توش، توی، شامل، برام، بزن، صادر، اینکه، داشته، باشه، ...)
+    const CLAUSE_CUT_WORDS = new Set([
+      'که', 'توش', 'توی', 'شامل', 'برام', 'برایم', 'بزن', 'بنویس', 'صادر',
+      'اینکه', 'داشته', 'باشه', 'میخوام', 'بده', 'ثبت', 'هستی', 'هست', 'است'
+    ]);
+    const sliceTokens = candidateSlice.split(' ').filter(Boolean);
+    const cutIdx = sliceTokens.findIndex((tok) => CLAUSE_CUT_WORDS.has(tok));
+    if (cutIdx > 0) {
+      candidateSlice = sliceTokens.slice(0, cutIdx).join(' ');
+    }
+
+    // 2. Strip common invoice command boilerplate tokens (Unicode-safe token filtering)
     const BOILERPLATE_WORDS = new Set([
       'یه', 'یک', 'فاکتور', 'پیش', 'فروش', 'بزن', 'بنویس', 'صادر', 'ثبت', 'درست',
-      'اماده', 'برام', 'برای', 'واسه', 'به', 'نام', 'بنام', 'بابت', 'مشتری',
+      'اماده', 'برام', 'برایم', 'برای', 'واسه', 'به', 'نام', 'بنام', 'بابت', 'مشتری',
       'لطفا', 'میخوام', 'می', 'خواهم', 'خوام', 'کن', 'بده', 'تومان', 'تومن',
-      'عدد', 'تا', 'دونه', 'با', 'و', 'رو', 'را', 'از', 'هم'
+      'عدد', 'تا', 'دونه', 'با', 'و', 'رو', 'را', 'از', 'هم', 'که', 'توش', 'توی',
+      'شامل', 'اینکه', 'داشته', 'باشه', 'هستی'
     ]);
-    const cleanedTokens = s
+    const cleanedTokens = candidateSlice
       .split(' ')
       .filter((tok) => tok && !/^\d+$/.test(tok) && !BOILERPLATE_WORDS.has(tok));
     const cleaned = cleanedTokens.join(' ').trim();
     if (!cleaned) return '';
 
-    // Direct match on cleaned phrase
+    // 3. Direct exact/best match on cleaned phrase
     const direct = matchCustomers(cleaned, customers);
-    if (direct.best || direct.ambiguous) return cleaned;
+    if (direct.best && !direct.ambiguous) return cleaned;
 
-    // If extra stray words remain, try contiguous sub-phrases (longest first, up to 3 words)
+    // 4. If extra stray words remain, try contiguous sub-phrases (longest first, up to 3 words)
     const words = cleaned.split(' ').filter(Boolean);
     for (let len = Math.min(3, words.length); len >= 1; len -= 1) {
       for (let start = 0; start <= words.length - len; start += 1) {
@@ -1113,7 +1137,7 @@
         const subCore = stripHonorifics(sub);
         if (!subCore || subCore.length < 2) continue;
         const m = matchCustomers(sub, customers);
-        if (m.best || m.ambiguous) return sub;
+        if (m.best && !m.ambiguous) return sub;
       }
     }
 

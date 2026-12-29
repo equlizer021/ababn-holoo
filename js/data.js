@@ -331,6 +331,7 @@ window.AbanData = (function () {
   // PRE-CONFIGURED OFFICIAL 6 ITEMS, VARIANTS/SIZES & REALISTIC DEMO DATASET
   // =========================================================================
   const VARIANTS_STORAGE_KEY = 'aban_product_variants_v1';
+  const CUSTOM_PRODUCTS_KEY = 'aban_custom_products_v1';
   const INVOICE_SNAPSHOTS_KEY = 'aban_invoice_snapshots_v1';
   const SETTLED_INVOICES_KEY = 'aban_settled_invoices_v1';
   const DELETED_INVOICES_KEY = 'aban_deleted_invoices_v1';
@@ -495,9 +496,67 @@ window.AbanData = (function () {
     ]
   };
 
+  function getCustomProducts() {
+    try {
+      const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(CUSTOM_PRODUCTS_KEY) : null;
+      if (!raw) return [];
+      const arr = JSON.parse(raw);
+      return Array.isArray(arr) ? arr.filter((p) => p && p.name) : [];
+    } catch (e) {
+      return [];
+    }
+  }
+
+  function saveCustomProducts(list) {
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem(CUSTOM_PRODUCTS_KEY, JSON.stringify(Array.isArray(list) ? list : []));
+      }
+    } catch (e) {}
+  }
+
   function isCollectorProduct(name) {
     const clean = String(name || '').trim();
-    return clean.includes('کلکتور') && !clean.includes('درپوش');
+    if (clean.includes('کلکتور') && !clean.includes('درپوش')) return true;
+    const custom = getCustomProducts().find((p) => p.name === clean);
+    return Boolean(custom && custom.isHoleBased);
+  }
+
+  function addCustomProduct({ name, unit = 'عدد', isHoleBased = false, variants = [] } = {}) {
+    const cleanName = String(name || '').trim();
+    if (!cleanName) return null;
+    const cleanUnit = String(unit || 'عدد').trim() || 'عدد';
+    const cleanVariants = (Array.isArray(variants) ? variants : [])
+      .map((v, i) => ({
+        id: `var_${Date.now()}_${i}_${Math.random().toString(36).slice(2, 5)}`,
+        label: String(v?.label || '').trim(),
+        price: Math.max(0, parseAmount(v?.price))
+      }))
+      .filter((v) => v.label.length > 0 && v.price > 0);
+
+    const existingList = getCustomProducts();
+    const code = `P-${201 + existingList.length}`;
+    const defaultPrice = cleanVariants[0]?.price || 0;
+    const prod = {
+      code,
+      name: cleanName,
+      unit: cleanUnit,
+      isHoleBased: Boolean(isHoleBased),
+      defaultPrice
+    };
+    const idx = existingList.findIndex((p) => p.name === cleanName);
+    if (idx >= 0) existingList[idx] = { ...existingList[idx], ...prod, code: existingList[idx].code };
+    else existingList.push(prod);
+    saveCustomProducts(existingList);
+
+    const map = getProductVariantsMap();
+    map[cleanName] = cleanVariants;
+    saveProductVariantsMap(map);
+
+    return {
+      product: idx >= 0 ? existingList[idx] : prod,
+      variants: cleanVariants
+    };
   }
 
   function cloneDefaultVariants() {
@@ -515,11 +574,11 @@ window.AbanData = (function () {
       const parsed = JSON.parse(raw);
       if (!parsed || typeof parsed !== 'object') return cloneDefaultVariants();
       const merged = cloneDefaultVariants();
-      for (const p of OFFICIAL_SIX_PRODUCTS) {
-        if (Array.isArray(parsed[p.name])) {
-          merged[p.name] = parsed[p.name]
+      for (const key of Object.keys(parsed)) {
+        if (Array.isArray(parsed[key])) {
+          merged[key] = parsed[key]
             .map((v, i) => ({
-              id: String(v?.id || `v-${p.code}-${i + 1}`),
+              id: String(v?.id || `v-${key}-${i + 1}`),
               label: String(v?.label || '').trim(),
               price: Math.max(0, parseAmount(v?.price))
             }))
@@ -621,7 +680,7 @@ window.AbanData = (function () {
         .trim()
         .toLowerCase();
 
-    return OFFICIAL_SIX_PRODUCTS.map((official) => {
+    const officialList = OFFICIAL_SIX_PRODUCTS.map((official) => {
       const targetNorm = norm(official.name);
       // 1. Exact name match
       let found = list.find((it) => norm(it['نام کالا / خدمات']) === targetNorm);
@@ -644,6 +703,26 @@ window.AbanData = (function () {
         'تاریخ آخرین تغییر قیمت': found?.['تاریخ آخرین تغییر قیمت'] || getTodayJalali()
       };
     });
+
+    // Append user-created custom products (preserving them across Google Sheets refreshes)
+    const customList = getCustomProducts().map((cp) => {
+      const found = list.find((it) => norm(it['نام کالا / خدمات']) === norm(cp.name));
+      const vars = getVariantsForProduct(cp.name);
+      const price = found
+        ? parseAmount(found['قیمت واحد (تومان)'])
+        : (vars[0]?.price || cp.defaultPrice || 0);
+      return {
+        'کد کالا': found?.['کد کالا'] || cp.code,
+        'نام کالا / خدمات': cp.name,
+        'واحد': cp.unit || 'عدد',
+        'قیمت واحد (تومان)': price,
+        'تاریخ آخرین تغییر قیمت': found?.['تاریخ آخرین تغییر قیمت'] || getTodayJalali(),
+        isCustom: true,
+        isHoleBased: Boolean(cp.isHoleBased)
+      };
+    });
+
+    return [...officialList, ...customList];
   }
 
   function getDemoDataset() {
@@ -861,6 +940,8 @@ window.AbanData = (function () {
     reconstructInvoiceLines,
     OFFICIAL_SIX_PRODUCTS,
     isCollectorProduct,
+    getCustomProducts,
+    addCustomProduct,
     getProductVariantsMap,
     saveProductVariantsMap,
     getVariantsForProduct,

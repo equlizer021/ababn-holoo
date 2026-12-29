@@ -2926,6 +2926,116 @@ html[data-theme="dark"] .pdf-debtor-badge.paid {
   color: #4ADE80;
 }
 
+.btn-amber-solid {
+  height: 38px;
+  padding: 0 14px;
+  border-radius: 10px;
+  background: #D97706;
+  color: #FFFFFF;
+  font-size: 0.84rem;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.btn-amber-solid:hover {
+  background: #B45309;
+}
+
+.btn-amber-link {
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: #D97706;
+}
+
+html[data-theme="dark"] .btn-amber-link {
+  color: #F59E0B;
+}
+
+.new-prod-meta-row {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.new-prod-hole-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-line);
+}
+
+.new-prod-variants-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.new-prod-variants-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.new-prod-variants-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.new-prod-var-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr auto;
+  gap: 7px;
+  align-items: center;
+}
+
+.new-prod-var-row .text-control {
+  height: 38px;
+  font-size: 0.84rem;
+  padding: 0 10px;
+}
+
+.new-prod-price-wrap {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  height: 38px;
+  padding: 0 9px;
+  border-radius: 10px;
+  border: 1px solid var(--border-line);
+  background: var(--bg-card);
+}
+
+.new-prod-price-wrap:focus-within {
+  border-color: #D97706;
+}
+
+.new-prod-price-wrap input {
+  width: 100%;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  font-size: 0.84rem;
+  font-weight: 700;
+  color: var(--text-main);
+  font-variant-numeric: tabular-nums;
+  outline: none;
+}
+
+.new-prod-price-wrap span {
+  font-size: 0.72rem;
+  color: var(--text-sub);
+  white-space: nowrap;
+}
+
 .btn-delete-invoice-soft {
   height: 42px;
   padding: 0 14px;
@@ -2946,7 +3056,117 @@ html[data-theme="dark"] .pdf-debtor-badge.paid {
   border-color: rgba(220, 38, 38, 0.55);
 }
 
-html[data-theme="dark"] .btn-delete-invoice-soft {
+html[data-theme="dark"] .btn-amber-solid {
+  height: 38px;
+  padding: 0 14px;
+  border-radius: 10px;
+  background: #D97706;
+  color: #FFFFFF;
+  font-size: 0.84rem;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.btn-amber-solid:hover {
+  background: #B45309;
+}
+
+.btn-amber-link {
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: #D97706;
+}
+
+html[data-theme="dark"] .btn-amber-link {
+  color: #F59E0B;
+}
+
+.new-prod-meta-row {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.new-prod-hole-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-line);
+}
+
+.new-prod-variants-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.new-prod-variants-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.new-prod-variants-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.new-prod-var-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr auto;
+  gap: 7px;
+  align-items: center;
+}
+
+.new-prod-var-row .text-control {
+  height: 38px;
+  font-size: 0.84rem;
+  padding: 0 10px;
+}
+
+.new-prod-price-wrap {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  height: 38px;
+  padding: 0 9px;
+  border-radius: 10px;
+  border: 1px solid var(--border-line);
+  background: var(--bg-card);
+}
+
+.new-prod-price-wrap:focus-within {
+  border-color: #D97706;
+}
+
+.new-prod-price-wrap input {
+  width: 100%;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  font-size: 0.84rem;
+  font-weight: 700;
+  color: var(--text-main);
+  font-variant-numeric: tabular-nums;
+  outline: none;
+}
+
+.new-prod-price-wrap span {
+  font-size: 0.72rem;
+  color: var(--text-sub);
+  white-space: nowrap;
+}
+
+.btn-delete-invoice-soft {
   background: rgba(239, 68, 68, 0.1);
   border-color: rgba(248, 113, 113, 0.35);
   color: #F87171;

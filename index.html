@@ -16,7 +16,7 @@
     href="https://fonts.googleapis.com/css2?family=Vazirmatn:wght@400;500;600;700;800&display=swap"
     rel="stylesheet"
   />
-  <link rel="stylesheet" href="styles.css?v=17.7" />
+  <link rel="stylesheet" href="styles.css?v=17.8" />
 </head>
 <body data-section="dashboard">
   <!-- =====================================================================
@@ -275,10 +275,17 @@
             <span class="page-eyebrow">آبان کلکتور</span>
             <h1 class="page-main-title">کالاها</h1>
           </div>
+          <button type="button" class="btn-amber-solid" id="btn-open-add-product">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="12" y1="5" x2="12" y2="19"></line>
+              <line x1="5" y1="12" x2="19" y2="12"></line>
+            </svg>
+            <span>افزودن کالای جدید</span>
+          </button>
         </div>
 
         <div class="catalog-count-row">
-          <span>۶ قلم کالا · برای مدیریت زیرمجموعه‌ها و قیمت‌ها روی هر کالا بزنید</span>
+          <span id="catalog-count-label">۶ قلم کالا · برای مدیریت زیرمجموعه‌ها و قیمت‌ها روی هر کالا بزنید</span>
         </div>
 
         <div class="catalog-stack" id="catalog-cards-grid"></div>
@@ -793,20 +800,73 @@
     </div>
   </div>
 
+  <!-- Modal 6: Add New Product (کالای جدید با زیرمجموعه‌ها) -->
+  <div id="add-product-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="افزودن کالای جدید">
+    <div class="modal-card" style="max-width: 480px;">
+      <div class="modal-card-head">
+        <h3>افزودن کالای جدید</h3>
+        <button type="button" class="icon-mini-btn" data-close-modal="add-product-modal" aria-label="بستن">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+          </svg>
+        </button>
+      </div>
+      <form id="add-product-form" class="modal-form">
+        <div>
+          <label class="field-label" for="new-prod-name">نام کالا</label>
+          <input type="text" id="new-prod-name" class="text-control" required placeholder="مثال: زانو برنجی" autocomplete="off" />
+        </div>
+        <div class="new-prod-meta-row">
+          <div style="flex:1;">
+            <label class="field-label" for="new-prod-unit">واحد</label>
+            <select id="new-prod-unit" class="text-control">
+              <option value="عدد" selected>عدد</option>
+              <option value="شاخه">شاخه</option>
+              <option value="جفت">جفت</option>
+              <option value="بسته">بسته</option>
+              <option value="متر">متر</option>
+            </select>
+          </div>
+          <div class="new-prod-hole-toggle">
+            <span class="field-label" style="margin-bottom:0;">کالای حفره‌دار (نرخ هر حفره)</span>
+            <label class="ios-switch" for="new-prod-hole-based">
+              <input type="checkbox" id="new-prod-hole-based" />
+              <span class="ios-switch-slider"></span>
+            </label>
+          </div>
+        </div>
+
+        <div class="new-prod-variants-section">
+          <div class="new-prod-variants-head">
+            <span class="field-label" style="margin-bottom:0;">زیرمجموعه‌ها و قیمت‌ها</span>
+            <button type="button" class="btn-amber-link" id="btn-add-new-prod-variant-row">+ افزودن سایز</button>
+          </div>
+          <div id="new-prod-variants-list" class="new-prod-variants-list"></div>
+        </div>
+
+        <div class="modal-actions" style="margin-top: 8px;">
+          <button type="submit" class="btn-amber-solid" style="flex:1;height:42px;justify-content:center;">ذخیره کالای جدید</button>
+          <button type="button" class="outline-btn" data-close-modal="add-product-modal" style="min-width:100px;">انصراف</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <!-- Toast Notification Host -->
   <div id="toast-container" class="toast-container" aria-live="polite"></div>
 
   <!-- Dedicated Print Mount for @media print -->
   <div id="dedicated-print-mount"></div>
 
-  <script src="js/data.js?v=17.7"></script>
-  <script src="js/api.js?v=17.7"></script>
-  <script src="js/invoice-middleware.js?v=17.7"></script>
-  <script src="js/brain.js?v=17.7"></script>
-  <script src="js/pdf-tools.js?v=17.7"></script>
-  <script src="js/tinyasr-engine.js?v=17.7"></script>
-  <script src="js/app.js?v=17.7"></script>
-  <script src="js/ai-assistant.js?v=17.7"></script>
+  <script src="js/data.js?v=17.8"></script>
+  <script src="js/api.js?v=17.8"></script>
+  <script src="js/invoice-middleware.js?v=17.8"></script>
+  <script src="js/brain.js?v=17.8"></script>
+  <script src="js/pdf-tools.js?v=17.8"></script>
+  <script src="js/tinyasr-engine.js?v=17.8"></script>
+  <script src="js/app.js?v=17.8"></script>
+  <script src="js/ai-assistant.js?v=17.8"></script>
   <script>
     if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
       window.addEventListener('load', () => {

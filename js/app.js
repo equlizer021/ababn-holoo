@@ -97,11 +97,18 @@
         <line x1="5" y1="12" x2="19" y2="12"></line>
       </svg>`;
     }
-    // درپوش کلکتور
+    if (n === 'درپوش کلکتور') {
+      return `<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+        <polygon points="12 3 20 7.5 20 16.5 12 21 4 16.5 4 7.5 12 3"></polygon>
+        <polyline points="4 7.5 12 12 20 7.5"></polyline>
+        <line x1="12" y1="12" x2="12" y2="21"></line>
+      </svg>`;
+    }
+    // Generic clean brass fitting / box icon for user-added custom products
     return `<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
-      <polygon points="12 3 20 7.5 20 16.5 12 21 4 16.5 4 7.5 12 3"></polygon>
-      <polyline points="4 7.5 12 12 20 7.5"></polyline>
-      <line x1="12" y1="12" x2="12" y2="21"></line>
+      <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"></path>
+      <polyline points="3.27 6.96 12 12.01 20.73 6.96"></polyline>
+      <line x1="12" y1="22.08" x2="12" y2="12"></line>
     </svg>`;
   }
 
@@ -1596,12 +1603,18 @@
     const grid = $('catalog-cards-grid');
     if (!grid) return;
 
-    const sixItems = AbanData.getOfficialCatalogItems(state.items);
-    state.items = sixItems;
+    const allCatalogItems = AbanData.getOfficialCatalogItems(state.items);
+    state.items = allCatalogItems;
 
-    grid.innerHTML = sixItems
+    const countLbl = $('catalog-count-label');
+    if (countLbl) {
+      countLbl.textContent = `${AbanData.toPersianDigits(allCatalogItems.length)} قلم کالا · برای مدیریت زیرمجموعه‌ها و قیمت‌ها روی هر کالا بزنید`;
+    }
+
+    grid.innerHTML = allCatalogItems
       .map((it) => {
         const name = it['نام کالا / خدمات'];
+        const unitLabel = it['واحد'] || 'عدد';
         const variants = AbanData.getVariantsForProduct(name);
         const isCollector = AbanData.isCollectorProduct(name);
         const isExpanded = state.openCatalogVariantProduct === name;
@@ -1674,7 +1687,7 @@
                 <div>
                   <div class="catalog-item-title">${escapeHtml(name)}</div>
                   <div class="catalog-item-unit">
-                    واحد: عدد
+                    واحد: ${escapeHtml(unitLabel)}
                     <span class="catalog-variants-badge">${AbanData.toPersianDigits(variants.length)} زیرمجموعه</span>
                   </div>
                 </div>
@@ -1761,6 +1774,53 @@
         renderInvoiceItemPicker();
       });
     });
+  }
+
+  // =========================================================================
+  // ADD NEW PRODUCT MODAL CONTROLLER (کالای جدید + زیرمجموعه‌ها)
+  // =========================================================================
+  function appendNewProductVariantRow(label = '', price = '') {
+    const list = $('new-prod-variants-list');
+    if (!list) return;
+    const row = document.createElement('div');
+    row.className = 'new-prod-var-row';
+    row.innerHTML = `
+      <input type="text" class="text-control" data-np-label placeholder="نام سایز (مثلاً ۱ اینچ)" value="${escapeHtml(label)}" required />
+      <div class="new-prod-price-wrap">
+        <input type="text" inputmode="numeric" data-np-price placeholder="قیمت" value="${escapeHtml(price)}" required />
+        <span>تومان</span>
+      </div>
+      <button type="button" class="icon-mini-btn" data-np-del title="حذف سایز" aria-label="حذف سایز">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <polyline points="3 6 5 6 21 6"></polyline>
+          <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path>
+          <path d="M10 11v6"></path>
+          <path d="M14 11v6"></path>
+        </svg>
+      </button>
+    `;
+    row.querySelector('[data-np-del]')?.addEventListener('click', () => {
+      if (list.children.length > 1) {
+        row.remove();
+      } else {
+        row.querySelector('[data-np-label]').value = '';
+        row.querySelector('[data-np-price]').value = '';
+      }
+    });
+    list.appendChild(row);
+  }
+
+  function openAddProductModal() {
+    $('add-product-form')?.reset();
+    if ($('new-prod-unit')) $('new-prod-unit').value = 'عدد';
+    if ($('new-prod-hole-based')) $('new-prod-hole-based').checked = false;
+    const list = $('new-prod-variants-list');
+    if (list) {
+      list.innerHTML = '';
+      appendNewProductVariantRow('', '');
+    }
+    openModal('add-product-modal');
+    setTimeout(() => $('new-prod-name')?.focus(), 60);
   }
 
   function renderAllViews() {
@@ -1984,6 +2044,59 @@
       if (res?.method === 'download_png') {
         showToast('تصویر فاکتور دانلود شد (آماده ارسال در واتساپ / تلگرام)', 'info');
       }
+    });
+
+    // Add New Product Modal events
+    $('btn-open-add-product')?.addEventListener('click', openAddProductModal);
+    $('btn-add-new-prod-variant-row')?.addEventListener('click', () => appendNewProductVariantRow('', ''));
+    $('add-product-form')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const name = $('new-prod-name')?.value?.trim() || '';
+      const unit = $('new-prod-unit')?.value?.trim() || 'عدد';
+      const isHoleBased = Boolean($('new-prod-hole-based')?.checked);
+      if (!name) {
+        showToast('نام کالا را وارد کنید', 'error');
+        return;
+      }
+
+      const rows = document.querySelectorAll('#new-prod-variants-list .new-prod-var-row');
+      const variants = [];
+      rows.forEach((r) => {
+        const lbl = r.querySelector('[data-np-label]')?.value?.trim() || '';
+        const prc = AbanData.parseAmount(r.querySelector('[data-np-price]')?.value || 0);
+        if (lbl && prc > 0) {
+          variants.push({ label: lbl, price: prc });
+        }
+      });
+
+      if (variants.length === 0) {
+        showToast('حداقل یک زیرمجموعه (سایز و قیمت معتبر) وارد کنید', 'error');
+        return;
+      }
+
+      const saved = AbanData.addCustomProduct({ name, unit, isHoleBased, variants });
+      if (!saved) return;
+
+      try {
+        await AbanAPI.addItem(
+          {
+            name,
+            unit,
+            price: variants[0].price,
+            date: AbanData.getTodayJalali(),
+            isHoleBased,
+            variants
+          },
+          state.items
+        );
+      } catch (err) {}
+
+      state.items = AbanData.getOfficialCatalogItems(state.items);
+      state.openCatalogVariantProduct = name;
+      closeModal('add-product-modal');
+      renderCatalogView();
+      renderInvoiceItemPicker();
+      showToast(`کالای «${name}» با ${AbanData.toPersianDigits(variants.length)} زیرمجموعه ذخیره شد`, 'success');
     });
 
     // Settings Sheet controls
