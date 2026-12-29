@@ -21,12 +21,17 @@
       invoiceNumber: '1105',
       selectedCustomerCode: '',
       lines: [],
-      note: '',
-      openPickerProduct: '',
-      collectorSelectedVariantId: '',
-      collectorHoleCount: 10
+      note: ''
+    },
+    vps: {
+      productCode: '',
+      productName: '',
+      variantId: '',
+      holeCount: 10,
+      qty: 1
     },
     openCatalogVariantProduct: '',
+    openCatalogAddFormProduct: '',
     pendingModalInvoice: null
   };
 
@@ -482,13 +487,14 @@
     });
   }
 
-  function addLineToInvoice({ itemCode, baseName, variantLabel = '', holeCount = 0, ratePerHole = 0, unitPrice }) {
+  function addLineToInvoice({ itemCode, baseName, variantLabel = '', holeCount = 0, ratePerHole = 0, unitPrice, qty = 1 }) {
+    const addQty = Math.max(1, Number(qty) || 1);
     const displayName = AbanData.formatItemDisplayName(baseName, variantLabel, holeCount);
     const existing = state.invoice.lines.find(
       (l) => l.itemName === displayName && l.unitPrice === unitPrice
     );
     if (existing) {
-      existing.qty += 1;
+      existing.qty += addQty;
     } else {
       state.invoice.lines.push({
         itemCode: itemCode || '',
@@ -500,9 +506,162 @@
         unit: 'عدد',
         unitPrice: AbanData.parseAmount(unitPrice),
         customPrice: Boolean(variantLabel || holeCount > 0),
-        qty: 1
+        qty: addQty
       });
     }
+  }
+
+  function openVariantPickerSheet(productCode) {
+    const item = state.items.find((i) => i['کد کالا'] === productCode);
+    if (!item) return;
+    const name = item['نام کالا / خدمات'];
+    const variants = AbanData.getVariantsForProduct(name);
+
+    state.vps.productCode = productCode;
+    state.vps.productName = name;
+    state.vps.variantId = variants[0]?.id || 'base';
+    state.vps.holeCount = 10;
+    state.vps.qty = 1;
+
+    renderVariantPickerSheet();
+    openModal('variant-picker-sheet');
+  }
+
+  function renderVariantPickerSheet() {
+    const item = state.items.find((i) => i['کد کالا'] === state.vps.productCode);
+    if (!item) return;
+    const name = item['نام کالا / خدمات'];
+    const basePrice = AbanData.parseAmount(item['قیمت واحد (تومان)']);
+    const variants = AbanData.getVariantsForProduct(name);
+    const isCollector = AbanData.isCollectorProduct(name);
+
+    const activeVar =
+      variants.find((v) => v.id === state.vps.variantId) ||
+      variants[0] ||
+      { id: 'base', label: '', price: basePrice };
+    if (activeVar && state.vps.variantId !== activeVar.id) {
+      state.vps.variantId = activeVar.id;
+    }
+
+    const holes = Math.max(1, Number(state.vps.holeCount) || 10);
+    const qty = Math.max(1, Number(state.vps.qty) || 1);
+    const selectedRate = AbanData.parseAmount(activeVar.price) || basePrice;
+    const unitPrice = isCollector ? selectedRate * holes : selectedRate;
+    const rowTotal = unitPrice * qty;
+
+    if ($('vps-product-title')) $('vps-product-title').textContent = name;
+    if ($('vps-summary-label')) {
+      $('vps-summary-label').textContent = `جمع ردیف (${AbanData.toPersianDigits(qty)} عدد):`;
+    }
+    if ($('vps-summary-total')) {
+      $('vps-summary-total').textContent = AbanData.formatToman(rowTotal);
+    }
+
+    const body = $('vps-body');
+    if (!body) return;
+
+    const sizeCardsHtml = variants.length > 0
+      ? variants
+          .map(
+            (v) => `
+          <button type="button" class="vps-size-card ${v.id === activeVar.id ? 'selected' : ''}" data-vps-var="${escapeHtml(v.id)}">
+            <strong>${escapeHtml(v.label)}</strong>
+            <span>${AbanData.formatToman(v.price)}${isCollector ? ' / هر حفره' : ''}</span>
+          </button>`
+          )
+          .join('')
+      : `<div class="catalog-variants-hint">زیرمجموعه‌ای ثبت نشده؛ از نرخ پایه استفاده می‌شود.</div>`;
+
+    const collectorHolesHtml = isCollector
+      ? `
+        <div>
+          <span class="vps-section-label">تعداد حفره کلکتور</span>
+          <div class="vps-stepper-row">
+            <div class="vps-stepper-label">
+              <strong>تعداد حفره</strong>
+              <span>نرخ هر حفره: ${AbanData.formatToman(selectedRate)}</span>
+            </div>
+            <div class="qty-stepper">
+              <button type="button" class="qty-stepper-btn" id="vps-hole-inc" aria-label="افزایش حفره">+</button>
+              <span class="qty-stepper-val">${AbanData.toPersianDigits(holes)} حفره</span>
+              <button type="button" class="qty-stepper-btn" id="vps-hole-dec" aria-label="کاهش حفره">−</button>
+            </div>
+          </div>
+          <div class="hole-preset-pills" style="margin-top:8px;">
+            ${[2, 4, 6, 8, 10, 12]
+              .map(
+                (p) => `
+              <button type="button" class="hole-preset-btn ${p === holes ? 'active' : ''}" data-vps-hole-preset="${p}">
+                ${AbanData.toPersianDigits(p)} حفره
+              </button>`
+              )
+              .join('')}
+          </div>
+        </div>
+
+        <div class="vps-live-unit-box">
+          <span>قیمت هر عدد کلکتور (${AbanData.toPersianDigits(holes)} × ${AbanData.formatNumber(selectedRate)}):</span>
+          <strong>${AbanData.formatToman(unitPrice)}</strong>
+        </div>
+      `
+      : '';
+
+    body.innerHTML = `
+      <div>
+        <span class="vps-section-label">انتخاب سایز / زیرمجموعه</span>
+        <div class="vps-size-grid">
+          ${sizeCardsHtml}
+        </div>
+      </div>
+
+      ${collectorHolesHtml}
+
+      <div>
+        <span class="vps-section-label">تعداد (واحد: عدد)</span>
+        <div class="vps-stepper-row">
+          <div class="vps-stepper-label">
+            <strong>تعداد سفارش</strong>
+            <span>قیمت واحد: ${AbanData.formatToman(unitPrice)}</span>
+          </div>
+          <div class="qty-stepper">
+            <button type="button" class="qty-stepper-btn" id="vps-qty-inc" aria-label="افزایش تعداد">+</button>
+            <span class="qty-stepper-val">${AbanData.toPersianDigits(qty)} عدد</span>
+            <button type="button" class="qty-stepper-btn" id="vps-qty-dec" aria-label="کاهش تعداد">−</button>
+          </div>
+        </div>
+      </div>
+    `;
+
+    body.querySelectorAll('[data-vps-var]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.vps.variantId = btn.getAttribute('data-vps-var') || '';
+        renderVariantPickerSheet();
+      });
+    });
+
+    body.querySelectorAll('[data-vps-hole-preset]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.vps.holeCount = Math.max(1, Number(btn.getAttribute('data-vps-hole-preset')) || 10);
+        renderVariantPickerSheet();
+      });
+    });
+
+    $('vps-hole-inc')?.addEventListener('click', () => {
+      state.vps.holeCount = Math.min(50, (Number(state.vps.holeCount) || 10) + 1);
+      renderVariantPickerSheet();
+    });
+    $('vps-hole-dec')?.addEventListener('click', () => {
+      state.vps.holeCount = Math.max(1, (Number(state.vps.holeCount) || 10) - 1);
+      renderVariantPickerSheet();
+    });
+    $('vps-qty-inc')?.addEventListener('click', () => {
+      state.vps.qty = (Number(state.vps.qty) || 1) + 1;
+      renderVariantPickerSheet();
+    });
+    $('vps-qty-dec')?.addEventListener('click', () => {
+      state.vps.qty = Math.max(1, (Number(state.vps.qty) || 1) - 1);
+      renderVariantPickerSheet();
+    });
   }
 
   function renderInvoiceItemPicker() {
@@ -513,196 +672,23 @@
       .map((it) => {
         const name = it['نام کالا / خدمات'];
         const code = it['کد کالا'];
-        const basePrice = AbanData.parseAmount(it['قیمت واحد (تومان)']);
         const variants = AbanData.getVariantsForProduct(name);
-        const isCollector = AbanData.isCollectorProduct(name);
-        const isOpen = state.invoice.openPickerProduct === name;
-
-        let bodyHtml = '';
-        if (isOpen) {
-          if (isCollector) {
-            const activeVar =
-              variants.find((v) => v.id === state.invoice.collectorSelectedVariantId) ||
-              variants[0] ||
-              { id: 'base', label: '', price: basePrice };
-            if (!state.invoice.collectorSelectedVariantId && activeVar.id) {
-              state.invoice.collectorSelectedVariantId = activeVar.id;
-            }
-            const holes = Math.max(1, Number(state.invoice.collectorHoleCount) || 10);
-            const perHole = AbanData.parseAmount(activeVar.price) || basePrice;
-            const calcUnit = perHole * holes;
-            const presets = [2, 4, 6, 8, 10, 12];
-
-            bodyHtml = `
-              <div class="acc-prod-body">
-                <div class="acc-variants-list">
-                  ${variants.length > 0
-                    ? variants
-                        .map(
-                          (v) => `
-                        <button type="button" class="acc-variant-btn ${v.id === activeVar.id ? 'selected' : ''}" data-pick-col-var="${escapeHtml(v.id)}">
-                          <strong>${escapeHtml(v.label)}</strong>
-                          <span>${AbanData.formatToman(v.price)} / حفره</span>
-                        </button>`
-                        )
-                        .join('')
-                    : `<div class="catalog-variants-hint">سایزی ثبت نشده؛ از نرخ پایه استفاده می‌شود.</div>`
-                  }
-                </div>
-                <div class="collector-holes-box">
-                  <div class="collector-holes-top">
-                    <label for="picker-collector-holes">تعداد حفره کلکتور:</label>
-                    <input type="number" id="picker-collector-holes" class="collector-holes-input" min="1" max="50" value="${holes}" />
-                  </div>
-                  <div class="hole-preset-pills">
-                    ${presets
-                      .map(
-                        (p) => `
-                      <button type="button" class="hole-preset-btn ${p === holes ? 'active' : ''}" data-hole-preset="${p}">
-                        ${AbanData.toPersianDigits(p)} حفره
-                      </button>`
-                      )
-                      .join('')}
-                  </div>
-                  <div class="hole-preview-bar">
-                    <span>${AbanData.toPersianDigits(holes)} حفره × ${AbanData.formatNumber(perHole)}</span>
-                    <strong>${AbanData.formatToman(calcUnit)}</strong>
-                  </div>
-                  <button type="button" class="primary-accent-btn" style="width:100%;height:38px;" data-confirm-collector-add="${escapeHtml(code)}">
-                    + افزودن ${escapeHtml(AbanData.formatItemDisplayName(name, activeVar.label, holes))}
-                  </button>
-                </div>
-              </div>
-            `;
-          } else {
-            bodyHtml = `
-              <div class="acc-prod-body">
-                <div class="acc-variants-list">
-                  ${variants
-                    .map(
-                      (v) => `
-                    <button type="button" class="acc-variant-btn" data-add-var-prod="${escapeHtml(code)}" data-var-label="${escapeHtml(v.label)}" data-var-price="${v.price}">
-                      <strong>${escapeHtml(v.label)}</strong>
-                      <span>${AbanData.formatToman(v.price)}</span>
-                    </button>`
-                    )
-                    .join('')}
-                  <button type="button" class="acc-variant-btn" data-add-var-prod="${escapeHtml(code)}" data-var-label="" data-var-price="${basePrice}">
-                    <strong>نرخ پایه (${escapeHtml(name)})</strong>
-                    <span>${AbanData.formatToman(basePrice)}</span>
-                  </button>
-                </div>
-              </div>
-            `;
-          }
-        }
-
-        const subCaption = variants.length > 0
-          ? `${AbanData.toPersianDigits(variants.length)} سایز${isCollector ? ' · محاسبه بر اساس حفره' : ''}`
-          : AbanData.formatToman(basePrice);
-
+        const subText = `${AbanData.toPersianDigits(variants.length)} زیرمجموعه`;
         return `
-          <div class="acc-prod-card ${isOpen ? 'open' : ''}">
-            <button type="button" class="acc-prod-head" data-toggle-picker-prod="${escapeHtml(name)}">
-              <div class="acc-prod-title-wrap">
-                <strong>${escapeHtml(name)}</strong>
-                <span>${subCaption}</span>
-              </div>
-              <svg class="acc-chevron" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <polyline points="6 9 12 15 18 9"></polyline>
-              </svg>
-            </button>
-            ${bodyHtml}
-          </div>
+          <button type="button" class="picker-prod-tile" data-open-vps="${escapeHtml(code)}">
+            <span class="picker-prod-icon">${getProductSvgIcon(name)}</span>
+            <span class="picker-prod-text">
+              <strong>${escapeHtml(name)}</strong>
+              <span>${subText}</span>
+            </span>
+          </button>
         `;
       })
       .join('');
 
-    // Toggle product accordion
-    picker.querySelectorAll('[data-toggle-picker-prod]').forEach((btn) => {
+    picker.querySelectorAll('[data-open-vps]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        const prodName = btn.getAttribute('data-toggle-picker-prod');
-        state.invoice.openPickerProduct = state.invoice.openPickerProduct === prodName ? '' : prodName;
-        renderInvoiceItemPicker();
-      });
-    });
-
-    // Non-collector variant selection -> immediate add
-    picker.querySelectorAll('[data-add-var-prod]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const code = btn.getAttribute('data-add-var-prod');
-        const vLabel = btn.getAttribute('data-var-label') || '';
-        const vPrice = AbanData.parseAmount(btn.getAttribute('data-var-price'));
-        const item = state.items.find((i) => i['کد کالا'] === code);
-        if (!item) return;
-        addLineToInvoice({
-          itemCode: code,
-          baseName: item['نام کالا / خدمات'],
-          variantLabel: vLabel,
-          unitPrice: vPrice || AbanData.parseAmount(item['قیمت واحد (تومان)'])
-        });
-        picker.classList.add('hidden');
-        state.invoice.openPickerProduct = '';
-        renderInvoiceBuilder();
-      });
-    });
-
-    // Collector variant selection
-    picker.querySelectorAll('[data-pick-col-var]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        state.invoice.collectorSelectedVariantId = btn.getAttribute('data-pick-col-var') || '';
-        renderInvoiceItemPicker();
-      });
-    });
-
-    // Collector hole presets
-    picker.querySelectorAll('[data-hole-preset]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        state.invoice.collectorHoleCount = Math.max(1, Number(btn.getAttribute('data-hole-preset')) || 10);
-        renderInvoiceItemPicker();
-      });
-    });
-
-    // Collector custom hole input
-    const holesInput = picker.querySelector('#picker-collector-holes');
-    holesInput?.addEventListener('input', (e) => {
-      const val = Math.max(1, Math.min(50, Number(AbanData.toEnglishDigits(e.target.value)) || 1));
-      state.invoice.collectorHoleCount = val;
-      const variants = AbanData.getVariantsForProduct('کلکتور');
-      const activeVar = variants.find((v) => v.id === state.invoice.collectorSelectedVariantId) || variants[0];
-      const baseItem = state.items.find((i) => i['نام کالا / خدمات'] === 'کلکتور');
-      const perHole = activeVar ? AbanData.parseAmount(activeVar.price) : AbanData.parseAmount(baseItem?.['قیمت واحد (تومان)']);
-      const previewBar = picker.querySelector('.hole-preview-bar');
-      if (previewBar) {
-        previewBar.innerHTML = `<span>${AbanData.toPersianDigits(val)} حفره × ${AbanData.formatNumber(perHole)}</span><strong>${AbanData.formatToman(perHole * val)}</strong>`;
-      }
-      const addBtn = picker.querySelector('[data-confirm-collector-add]');
-      if (addBtn) {
-        addBtn.textContent = `+ افزودن ${AbanData.formatItemDisplayName('کلکتور', activeVar?.label || '', val)}`;
-      }
-    });
-
-    // Collector confirm add button
-    picker.querySelectorAll('[data-confirm-collector-add]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const code = btn.getAttribute('data-confirm-collector-add');
-        const item = state.items.find((i) => i['کد کالا'] === code);
-        if (!item) return;
-        const variants = AbanData.getVariantsForProduct(item['نام کالا / خدمات']);
-        const activeVar = variants.find((v) => v.id === state.invoice.collectorSelectedVariantId) || variants[0];
-        const holes = Math.max(1, Number(state.invoice.collectorHoleCount) || 10);
-        const perHole = activeVar ? AbanData.parseAmount(activeVar.price) : AbanData.parseAmount(item['قیمت واحد (تومان)']);
-        addLineToInvoice({
-          itemCode: code,
-          baseName: item['نام کالا / خدمات'],
-          variantLabel: activeVar ? activeVar.label : '',
-          holeCount: holes,
-          ratePerHole: perHole,
-          unitPrice: perHole * holes
-        });
-        picker.classList.add('hidden');
-        state.invoice.openPickerProduct = '';
-        renderInvoiceBuilder();
+        openVariantPickerSheet(btn.getAttribute('data-open-vps'));
       });
     });
   }
@@ -1000,7 +986,7 @@
   }
 
   // =========================================================================
-  // VIEW 4: CATALOG / 6 OFFICIAL PRODUCTS + VARIANTS / SIZES MANAGER
+  // VIEW 4: CATALOG / 6 OFFICIAL PRODUCTS ACCORDION (NO PRICE ON MAIN ROW)
   // =========================================================================
   function renderCatalogView() {
     const grid = $('catalog-cards-grid');
@@ -1012,22 +998,21 @@
     grid.innerHTML = sixItems
       .map((it) => {
         const name = it['نام کالا / خدمات'];
-        const code = it['کد کالا'];
-        const price = AbanData.parseAmount(it['قیمت واحد (تومان)']);
         const variants = AbanData.getVariantsForProduct(name);
         const isCollector = AbanData.isCollectorProduct(name);
         const isExpanded = state.openCatalogVariantProduct === name;
+        const isAddFormOpen = state.openCatalogAddFormProduct === name;
 
         const variantsPanelHtml = isExpanded
           ? `
             <div class="catalog-variants-panel">
               <div class="catalog-variants-hint">
                 ${isCollector
-                  ? 'نرخ هر سایز کلکتور به‌ازای هر ۱ حفره است (در صدور فاکتور در تعداد حفره ضرب می‌شود).'
-                  : 'سایزها و زیرمجموعه‌های این کالا برای انتخاب سریع در صدور فاکتور:'}
+                  ? 'نرخ هر زیرمجموعه کلکتور مستقل و به‌ازای هر ۱ حفره (تومان) است.'
+                  : 'قیمت مستقل هر زیرمجموعه به‌ازای هر ۱ عدد (تومان):'}
               </div>
               ${variants.length === 0
-                ? `<div class="catalog-variants-hint">هنوز سایزی ثبت نشده است.</div>`
+                ? `<div class="catalog-variants-hint">هنوز زیرمجموعه‌ای ثبت نشده است.</div>`
                 : variants
                     .map(
                       (v) => `
@@ -1037,12 +1022,12 @@
                         <span>${AbanData.formatToman(v.price)}${isCollector ? ' / هر حفره' : ''}</span>
                       </div>
                       <div class="variant-row-actions">
-                        <button type="button" class="icon-mini-btn" data-edit-variant="${escapeHtml(v.id)}" data-var-prod="${escapeHtml(name)}" title="ویرایش سایز" aria-label="ویرایش سایز">
+                        <button type="button" class="icon-mini-btn" data-edit-variant="${escapeHtml(v.id)}" data-var-prod="${escapeHtml(name)}" title="ویرایش زیرمجموعه" aria-label="ویرایش زیرمجموعه">
                           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
                             <path d="M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z"></path>
                           </svg>
                         </button>
-                        <button type="button" class="icon-mini-btn" data-del-variant="${escapeHtml(v.id)}" data-var-prod="${escapeHtml(name)}" title="حذف سایز" aria-label="حذف سایز">
+                        <button type="button" class="icon-mini-btn" data-del-variant="${escapeHtml(v.id)}" data-var-prod="${escapeHtml(name)}" title="حذف زیرمجموعه" aria-label="حذف زیرمجموعه">
                           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
                             <polyline points="3 6 5 6 21 6"></polyline>
                             <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path>
@@ -1054,55 +1039,48 @@
                     </div>`
                     )
                     .join('')}
-              <form class="variant-add-form" data-add-variant-form="${escapeHtml(name)}">
-                <input type="text" class="text-control" name="varLabel" placeholder="نام سایز (مثلاً ۱ اینچ)" required />
-                <input type="number" class="text-control" name="varPrice" placeholder="${isCollector ? 'نرخ هر حفره (تومان)' : 'قیمت (تومان)'}" min="1000" step="1000" required />
-                <button type="submit" class="variant-add-btn">+ افزودن</button>
-              </form>
+              ${isAddFormOpen
+                ? `
+                  <form class="variant-add-form" data-add-variant-form="${escapeHtml(name)}">
+                    <input type="text" class="text-control" name="varLabel" placeholder="نام زیرمجموعه / سایز (مثلاً ۱ اینچ)" required />
+                    <input type="number" class="text-control" name="varPrice" placeholder="${isCollector ? 'نرخ هر حفره (تومان)' : 'قیمت واحد (تومان)'}" min="1000" step="1000" required />
+                    <button type="submit" class="variant-add-btn">ذخیره</button>
+                  </form>
+                `
+                : `
+                  <button type="button" class="catalog-add-var-toggle-btn" data-open-add-variant="${escapeHtml(name)}">
+                    + افزودن زیرمجموعه
+                  </button>
+                `
+              }
             </div>
           `
           : '';
 
         return `
           <div class="catalog-item-card">
-            <div class="catalog-item-main-row">
+            <button
+              type="button"
+              class="catalog-item-main-row"
+              data-toggle-variants="${escapeHtml(name)}"
+              aria-expanded="${isExpanded ? 'true' : 'false'}"
+            >
               <div class="catalog-item-right">
                 <div class="catalog-fitting-icon">${getProductSvgIcon(name)}</div>
                 <div>
-                  <div class="catalog-item-title">
-                    ${escapeHtml(name)}
-                    <span class="catalog-variants-badge">${AbanData.toPersianDigits(variants.length)} سایز</span>
+                  <div class="catalog-item-title">${escapeHtml(name)}</div>
+                  <div class="catalog-item-unit">
+                    واحد: عدد
+                    <span class="catalog-variants-badge">${AbanData.toPersianDigits(variants.length)} زیرمجموعه</span>
                   </div>
-                  <div class="catalog-item-unit">واحد: عدد</div>
                 </div>
               </div>
               <div class="catalog-item-left">
-                <span class="price-val">${AbanData.formatToman(price)}</span>
-                <button
-                  type="button"
-                  class="edit-rate-btn"
-                  data-toggle-variants="${escapeHtml(name)}"
-                  title="مدیریت سایزها و زیرمجموعه‌ها"
-                  aria-label="مدیریت سایزها و زیرمجموعه‌های ${escapeHtml(name)}"
-                >
-                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="transform: ${isExpanded ? 'rotate(180deg)' : 'none'}; transition: transform 150ms;">
-                    <polyline points="6 9 12 15 18 9"></polyline>
-                  </svg>
-                </button>
-                <button
-                  type="button"
-                  class="edit-rate-btn"
-                  data-edit-rate="${escapeHtml(code)}"
-                  title="ویرایش نرخ ${escapeHtml(name)}"
-                  aria-label="ویرایش نرخ ${escapeHtml(name)}"
-                >
-                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
-                    <path d="M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z"></path>
-                    <line x1="15" y1="5" x2="19" y2="9"></line>
-                  </svg>
-                </button>
+                <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" style="color: var(--text-sub); transform: ${isExpanded ? 'rotate(180deg)' : 'none'}; transition: transform 150ms;">
+                  <polyline points="6 9 12 15 18 9"></polyline>
+                </svg>
               </div>
-            </div>
+            </button>
             ${variantsPanelHtml}
           </div>
         `;
@@ -1112,7 +1090,16 @@
     grid.querySelectorAll('[data-toggle-variants]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const prodName = btn.getAttribute('data-toggle-variants');
-        state.openCatalogVariantProduct = state.openCatalogVariantProduct === prodName ? '' : prodName;
+        const next = state.openCatalogVariantProduct === prodName ? '' : prodName;
+        state.openCatalogVariantProduct = next;
+        if (!next) state.openCatalogAddFormProduct = '';
+        renderCatalogView();
+      });
+    });
+
+    grid.querySelectorAll('[data-open-add-variant]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.openCatalogAddFormProduct = btn.getAttribute('data-open-add-variant') || '';
         renderCatalogView();
       });
     });
@@ -1124,11 +1111,12 @@
         const label = form.elements.varLabel?.value?.trim() || '';
         const price = AbanData.parseAmount(form.elements.varPrice?.value);
         if (!label || price <= 0) {
-          showToast('نام سایز و مبلغ معتبر وارد کنید', 'error');
+          showToast('نام زیرمجموعه و مبلغ معتبر وارد کنید', 'error');
           return;
         }
         AbanData.addProductVariant(prodName, { label, price });
-        showToast(`سایز «${label}» برای ${prodName} اضافه شد`, 'success');
+        state.openCatalogAddFormProduct = '';
+        showToast(`زیرمجموعه «${label}» برای ${prodName} اضافه شد`, 'success');
         renderCatalogView();
         renderInvoiceItemPicker();
       });
@@ -1140,7 +1128,7 @@
         const prodName = btn.getAttribute('data-var-prod');
         const current = AbanData.getVariantsForProduct(prodName).find((v) => v.id === varId);
         if (!current) return;
-        const newLabel = window.prompt('نام سایز / زیرمجموعه:', current.label);
+        const newLabel = window.prompt('نام زیرمجموعه / سایز:', current.label);
         if (newLabel === null) return;
         const newPriceRaw = window.prompt(
           AbanData.isCollectorProduct(prodName) ? 'نرخ هر حفره (تومان):' : 'قیمت واحد (تومان):',
@@ -1153,7 +1141,7 @@
           return;
         }
         AbanData.updateProductVariant(prodName, varId, { label: newLabel.trim(), price: parsedPrice });
-        showToast('سایز با موفقیت ویرایش شد', 'success');
+        showToast('زیرمجموعه با موفقیت ویرایش شد', 'success');
         renderCatalogView();
         renderInvoiceItemPicker();
       });
@@ -1164,22 +1152,9 @@
         const varId = btn.getAttribute('data-del-variant');
         const prodName = btn.getAttribute('data-var-prod');
         AbanData.deleteProductVariant(prodName, varId);
-        showToast('سایز حذف شد', 'info');
+        showToast('زیرمجموعه حذف شد', 'info');
         renderCatalogView();
         renderInvoiceItemPicker();
-      });
-    });
-
-    grid.querySelectorAll('[data-edit-rate]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const code = btn.getAttribute('data-edit-rate');
-        const item = state.items.find((i) => i['کد کالا'] === code);
-        if (!item) return;
-        if ($('price-modal-title')) $('price-modal-title').textContent = `ویرایش نرخ: ${item['نام کالا / خدمات']}`;
-        if ($('edit-price-code')) $('edit-price-code').value = code;
-        if ($('edit-price-input')) $('edit-price-input').value = String(AbanData.parseAmount(item['قیمت واحد (تومان)']));
-        openModal('price-modal');
-        setTimeout(() => $('edit-price-input')?.focus(), 60);
       });
     });
   }
@@ -1453,11 +1428,41 @@
       showToast('تنظیمات ذخیره شد', 'success');
     });
 
-    // Modal close buttons & backdrop click
+    // Variant Picker Bottom Sheet confirm & backdrop
+    $('btn-vps-add-to-invoice')?.addEventListener('click', () => {
+      const item = state.items.find((i) => i['کد کالا'] === state.vps.productCode);
+      if (!item) return;
+      const name = item['نام کالا / خدمات'];
+      const basePrice = AbanData.parseAmount(item['قیمت واحد (تومان)']);
+      const variants = AbanData.getVariantsForProduct(name);
+      const isCollector = AbanData.isCollectorProduct(name);
+      const activeVar = variants.find((v) => v.id === state.vps.variantId) || variants[0];
+      const rate = activeVar ? AbanData.parseAmount(activeVar.price) : basePrice;
+      const holes = isCollector ? Math.max(1, Number(state.vps.holeCount) || 10) : 0;
+      const qty = Math.max(1, Number(state.vps.qty) || 1);
+      const unitPrice = isCollector ? rate * holes : rate;
+
+      addLineToInvoice({
+        itemCode: state.vps.productCode,
+        baseName: name,
+        variantLabel: activeVar ? activeVar.label : '',
+        holeCount: holes,
+        ratePerHole: isCollector ? rate : 0,
+        unitPrice,
+        qty
+      });
+
+      closeModal('variant-picker-sheet');
+      $('invoice-item-picker')?.classList.add('hidden');
+      renderInvoiceBuilder();
+      showToast('کالا به فاکتور اضافه شد', 'success');
+    });
+
+    // Modal & Bottom Sheet close buttons + backdrop click
     document.querySelectorAll('[data-close-modal]').forEach((btn) => {
       btn.addEventListener('click', () => closeModal(btn.getAttribute('data-close-modal')));
     });
-    document.querySelectorAll('.modal-backdrop').forEach((bd) => {
+    document.querySelectorAll('.modal-backdrop, .bottom-sheet-backdrop').forEach((bd) => {
       bd.addEventListener('click', (e) => {
         if (e.target === bd) closeModal(bd.id);
       });

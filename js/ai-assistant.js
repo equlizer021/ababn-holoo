@@ -198,9 +198,11 @@
     aiState.pendingActions.set(payload.actionId, payload);
     aiState.lastPendingActionId = payload.actionId;
 
-    const buyerLabel = payload.customerCode
-      ? `${payload.customerName} - ${payload.customerCode}`
-      : payload.customerName;
+    // Strictly omit customer code (e.g. C-113) from PDF preview card as well
+    const buyerLabel =
+      window.AbanPdfTools && typeof AbanPdfTools.stripCustomerCodeFromName === 'function'
+        ? AbanPdfTools.stripCustomerCodeFromName(payload.customerName)
+        : String(payload.customerName || 'مشتری گرامی').replace(/\s*[-–|()]*\s*\b[A-Za-z]{1,3}-\d{1,6}\b\s*\)?/g, '').trim();
 
     const itemsRowsHtml = payload.lines
       .map(
@@ -756,7 +758,7 @@
 
     aiState.pendingAttachment = att;
     const nameEl = $('ai-attachment-name');
-    if (nameEl) nameEl.textContent = `${name} (${formatFileSizeFa(att.size)})`;
+    if (nameEl) nameEl.textContent = `فایل خوانده شد: ${name} (${formatFileSizeFa(att.size)})`;
     $('ai-attachment-bar')?.classList.remove('hidden');
     $('ai-attach-btn')?.classList.add('has-file');
     updateInputSendVisibility();
@@ -805,8 +807,7 @@
   function updateInputSendVisibility() {
     const inp = $('ai-text-input');
     const hasTextOrFile = Boolean((inp && inp.value.trim().length > 0) || aiState.pendingAttachment);
-    $('ai-mic-btn')?.classList.toggle('hidden', hasTextOrFile);
-    $('ai-send-btn')?.classList.toggle('hidden', !hasTextOrFile);
+    $('ai-send-btn')?.classList.toggle('ready', hasTextOrFile);
   }
 
   function initAmoAssistant() {
