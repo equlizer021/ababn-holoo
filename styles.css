@@ -2873,6 +2873,62 @@ html[data-theme="dark"] .amo-attachment-chip {
   transform-origin: top left;
 }
 
+.voice-draft-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 13px;
+  margin-bottom: 12px;
+  border-radius: 10px;
+  background: var(--aban-teal-soft);
+  border: 1px solid rgba(31, 95, 122, 0.3);
+  color: var(--aban-teal);
+  font-size: 0.82rem;
+  font-weight: 700;
+}
+
+html[data-theme="dark"] .voice-draft-banner {
+  color: #7DD3FC;
+  border-color: rgba(56, 152, 189, 0.38);
+}
+
+.pdf-modal-title-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.pdf-debtor-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: #D97706;
+  color: #FFFFFF;
+  font-size: 0.72rem;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.btn-settle-emerald {
+  width: 100%;
+  height: 46px;
+  border-radius: 10px;
+  background: #15803D;
+  color: #FFFFFF;
+  font-size: 0.92rem;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+
+.btn-settle-emerald:hover {
+  background: #166534;
+}
+
 .pdf-modal-actions {
   flex-shrink: 0;
   display: flex;

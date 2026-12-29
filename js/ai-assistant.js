@@ -163,7 +163,11 @@
     if (payload.recorded) return true;
     const appState = window.AbanApp ? window.AbanApp.getState() : { customers: [], transactions: [] };
     const lineDesc = payload.lines
-      .map((l) => `${l.name} (${AbanData.toPersianDigits(l.qty)} عدد)`)
+      .map((l) => {
+        const pricePart = l.unitPrice > 0 ? ` × ${AbanData.formatNumber(l.unitPrice)}` : '';
+        const discPart = l.discountPercent > 0 ? ` - تخفیف ${AbanData.toPersianDigits(l.discountPercent)}%` : '';
+        return `${l.name} (${AbanData.toPersianDigits(l.qty)} عدد${pricePart}${discPart})`;
+      })
       .join(' + ');
     const description = `فاکتور #${payload.invoiceNo} | ${lineDesc}`;
 
@@ -177,6 +181,9 @@
       },
       appState
     );
+    if (window.AbanData && typeof AbanData.saveInvoiceSnapshot === 'function') {
+      AbanData.saveInvoiceSnapshot(payload.invoiceNo, payload.lines, { totalAmount: payload.totalAmount });
+    }
 
     const cust = (appState.customers || []).find((c) => c['کد مشتری'] === payload.customerCode);
     if (cust) {
@@ -345,28 +352,65 @@
     const text = String(rawText || '').trim();
     if (!text || aiState.isBusy) return;
 
-    openChatSheet();
-    appendUserMessage(text, fromVoice);
-    aiState.recentHistory.push({ role: 'user', text, at: Date.now() });
-
     const mw = window.AbanInvoiceMiddleware;
     const appState = window.AbanApp ? window.AbanApp.getState() : { customers: [], items: [], transactions: [] };
     if (!mw) {
+      openChatSheet();
       appendBotMessage('مغز واسط فاکتور در دسترس نیست.');
       return;
     }
 
+    // For voice invoice commands, route DIRECTLY into «صدور فاکتور» (no auto-record, no chat card lock-in!)
+    const extractedItemsPreview = mw.extractItemsFromText(text, appState.items || []).items;
+    const isVoiceInvoiceRoute = fromVoice && (mw.isInvoiceCommand(text) || extractedItemsPreview.length > 0);
+
+    if (!isVoiceInvoiceRoute) {
+      openChatSheet();
+      appendUserMessage(text, fromVoice);
+    }
+    aiState.recentHistory.push({ role: 'user', text, at: Date.now() });
+
     aiState.isBusy = true;
     try {
+      if (isVoiceInvoiceRoute) {
+        const draft = await mw.parseInvoiceRequest(text, appState);
+        const hasMultiAmbiguity = draft.ambiguities.some((a) => a.type !== 'confirm_suggestion');
+        const suggestedCustomerCode =
+          draft.customer?.code ||
+          draft.ambiguities.find((a) => a.field === 'customer' && a.type === 'confirm_suggestion')?.candidates?.[0]?.code ||
+          '';
+
+        if (!hasMultiAmbiguity && (draft.items.length > 0 || suggestedCustomerCode)) {
+          aiState.pendingInvoiceDraft = null;
+          closeChatSheet();
+          if (window.AbanApp && typeof window.AbanApp.loadInvoiceDraftIntoBuilder === 'function') {
+            window.AbanApp.loadInvoiceDraftIntoBuilder({
+              customerCode: suggestedCustomerCode,
+              lines: draft.items,
+              fromVoice: true
+            });
+            window.AbanApp.showToast('پیش‌نویس از ویس آماده شد · قبل از ثبت بررسی کنید', 'info');
+            return;
+          }
+        }
+        // Fallback to chat only if genuine multi-candidate ambiguity exists
+        openChatSheet();
+        appendUserMessage(text, true);
+        if (draft.nextQuestionFa) {
+          appendBotMessage(draft.nextQuestionFa);
+          return;
+        }
+      }
+
       const hasPendingCustomer = Boolean(
         aiState.pendingInvoiceDraft &&
         aiState.pendingInvoiceDraft.customer &&
         Date.now() - (aiState.pendingInvoiceDraft.updatedAt || 0) < 5 * 60 * 1000
       );
-      const extractedItems = mw.extractItemsFromText(text, appState.items || []).items;
+      const extractedItems = extractedItemsPreview;
       const isFollowUpItems = hasPendingCustomer && extractedItems.length > 0 && !mw.isInvoiceCommand(text);
 
-      // 1. Direct Invoice or Item-Only command (e.g. "عابدانی ۵ تا کلکتور ۲ تا بالاتنه" even without the word "فاکتور"!)
+      // 1. Direct Invoice or Item-Only command
       const looksLikeInvoiceOrOrder =
         mw.isInvoiceCommand(text) ||
         isFollowUpItems ||

@@ -264,6 +264,19 @@
   // VIEW 1: DASHBOARD RENDERER
   // =========================================================================
   function getInvoiceBadgeStatus(tx) {
+    const codeRaw = AbanData.extractInvoiceCode(tx, tx._rowIndex || 0).replace(/^#|^INV-/i, '');
+    if (AbanData.isInvoiceMarkedSettled(codeRaw)) {
+      return { cls: 'paid', text: 'پرداخت شده' };
+    }
+    const settledInSheet = state.transactions.some((other) => {
+      const t = String(other['نوع تراکنش'] || '');
+      const d = AbanData.toEnglishDigits(String(other['توضیحات / شماره پیگیری'] || ''));
+      return t.includes('دریافت') && codeRaw && d.includes(`#${codeRaw}`);
+    });
+    if (settledInSheet) {
+      return { cls: 'paid', text: 'پرداخت شده' };
+    }
+
     const custName = String(tx['نام مشتری'] || '').trim();
     const cust = state.customers.find((c) => c['نام مشتری'] === custName);
     const custDebt = cust ? AbanData.parseAmount(cust['مانده بدهی فعلی (تومان)']) : AbanData.parseAmount(tx['مانده جدید']);
@@ -376,27 +389,80 @@
   }
 
   function reconstructStructuredLinesFromTx(tx) {
+    const codeRaw = AbanData.extractInvoiceCode(tx, tx._rowIndex || 0).replace(/^#|^INV-/i, '');
+    const totalTx = AbanData.parseAmount(tx['مبلغ (تومان)']);
+
+    // 1. Prefer exact saved snapshot from localStorage if available
+    const snap = AbanData.getInvoiceSnapshot(codeRaw);
+    if (snap && Array.isArray(snap.lines) && snap.lines.length > 0) {
+      return snap.lines.map((l) => ({ ...l }));
+    }
+
+    // 2. Parse structured description from Google Sheets WITHOUT wiping size/hole details
     const desc = AbanData.toEnglishDigits(String(tx['توضیحات / شماره پیگیری'] || ''));
     const clean = desc.replace(/\s*\[تحویل داده شد[^\]]*\]/g, '').replace(/^فاکتور\s*#?[A-Za-z0-9-]+\s*\|\s*/, '');
     const parts = clean.split(/\s*\+\s*/).map((p) => p.split('|')[0].trim()).filter(Boolean);
-    const totalTx = AbanData.parseAmount(tx['مبلغ (تومان)']);
     const lines = [];
 
     for (const seg of parts) {
-      const m = seg.match(/^(.+?)\s*\((\d+)\s*(?:عدد|حفره|شاخه)?\)/);
+      // Supports: "کلکتور ۱ اینچ · ۱۰ حفره (۱۰ عدد × ۴,۳۴۰,۰۰۰ - تخفیف ۱۵%)" or "کلکتور (۱۰ عدد)"
+      const m = seg.match(/^(.+?)\s*\((\d+)\s*(?:عدد|حفره|شاخه)?([^)]*)\)/);
       if (m) {
-        const itemName = m[1].trim();
+        const fullItemName = m[1].trim();
         const qty = Math.max(1, Number(m[2]) || 1);
-        const cat = window.AbanInvoiceMiddleware
-          ? AbanInvoiceMiddleware.matchCatalogItem(itemName, state.items).best
-          : state.items.find((i) => i['نام کالا / خدمات'] === itemName);
-        const unitPrice = cat ? AbanData.parseAmount(cat['قیمت واحد (تومان)']) : 0;
+        const extraMeta = String(m[3] || '');
+
+        let unitPrice = 0;
+        let discountPercent = 0;
+
+        const priceMatch = extraMeta.match(/(?:×|x|فی)\s*([0-9,٬]+)/i);
+        if (priceMatch) {
+          unitPrice = AbanData.parseAmount(priceMatch[1]);
+        }
+        const discMatch = extraMeta.match(/(\d+(?:\.\d+)?)\s*[%٪]/);
+        if (discMatch) {
+          discountPercent = Math.min(100, Math.max(0, Number(discMatch[1]) || 0));
+        }
+
+        // If unitPrice not in description, derive from variant & hole count if present in fullItemName
+        if (unitPrice <= 0) {
+          const isCol = AbanData.isCollectorProduct(fullItemName);
+          const holeM = isCol ? AbanData.toEnglishDigits(fullItemName).match(/(\d+)\s*حفره/) : null;
+          const holes = holeM ? Number(holeM[1]) : 0;
+          const cat = window.AbanInvoiceMiddleware
+            ? AbanInvoiceMiddleware.matchCatalogItem(fullItemName, state.items).best
+            : state.items.find((i) => fullItemName.includes(i['نام کالا / خدمات']));
+          const baseName = cat ? cat['نام کالا / خدمات'] : fullItemName;
+          const variants = AbanData.getVariantsForProduct(baseName);
+          const normTitle = window.AbanInvoiceMiddleware ? AbanInvoiceMiddleware.normalizeFa(fullItemName) : fullItemName;
+          const matchedVar = variants.find((v) => {
+            const nv = window.AbanInvoiceMiddleware ? AbanInvoiceMiddleware.normalizeFa(v.label) : v.label;
+            return nv && normTitle.includes(nv);
+          });
+
+          if (isCol && holes > 0) {
+            const perHole = matchedVar
+              ? AbanData.parseAmount(matchedVar.price)
+              : (variants[0] ? AbanData.parseAmount(variants[0].price) : AbanData.parseAmount(cat?.['قیمت واحد (تومان)']));
+            unitPrice = perHole * holes;
+          } else if (matchedVar) {
+            unitPrice = AbanData.parseAmount(matchedVar.price);
+          } else if (cat) {
+            unitPrice = AbanData.parseAmount(cat['قیمت واحد (تومان)']);
+          }
+        }
+
+        const gross = qty * unitPrice;
+        const discAmt = discountPercent > 0 ? Math.round((gross * discountPercent) / 100) : 0;
         lines.push({
-          name: cat ? cat['نام کالا / خدمات'] : itemName,
+          name: fullItemName,
           qty,
           unit: 'عدد',
           unitPrice,
-          lineTotal: qty * unitPrice
+          grossTotal: gross,
+          discountPercent,
+          discountAmount: discAmt,
+          lineTotal: Math.max(0, gross - discAmt)
         });
       }
     }
@@ -407,25 +473,53 @@
         qty: 1,
         unit: 'عدد',
         unitPrice: totalTx,
+        grossTotal: totalTx,
+        discountPercent: 0,
+        discountAmount: 0,
         lineTotal: totalTx
       }];
     }
-    if (lines.length === 1 && totalTx > 0) {
-      lines[0].lineTotal = totalTx;
-      lines[0].unitPrice = Math.round(totalTx / lines[0].qty);
+
+    // 3. Exact Reconciliation Guarantee: sum(lineTotal) MUST ALWAYS equal totalTx!
+    const currentSum = lines.reduce((s, l) => s + l.lineTotal, 0);
+    if (totalTx > 0 && currentSum !== totalTx) {
+      if (lines.length === 1) {
+        lines[0].lineTotal = totalTx;
+        lines[0].grossTotal = totalTx;
+        lines[0].unitPrice = Math.round(totalTx / lines[0].qty);
+      } else {
+        const totalQtyAll = lines.reduce((s, l) => s + l.qty, 0);
+        const weightSum = currentSum > 0 ? currentSum : totalQtyAll;
+        let allocated = 0;
+        lines.forEach((l, idx) => {
+          const isLast = idx === lines.length - 1;
+          const share = currentSum > 0 ? l.lineTotal / weightSum : l.qty / weightSum;
+          const targetTotal = isLast ? Math.max(0, totalTx - allocated) : Math.round(totalTx * share);
+          allocated += targetTotal;
+          l.lineTotal = targetTotal;
+          l.grossTotal = targetTotal;
+          l.discountPercent = 0;
+          l.discountAmount = 0;
+          l.unitPrice = l.qty > 0 ? Math.round(targetTotal / l.qty) : targetTotal;
+        });
+      }
     }
     return lines;
   }
 
   function openHistoricalInvoicePdfModal(tx) {
     const codeRaw = AbanData.extractInvoiceCode(tx, tx._rowIndex || 0).replace(/^#|^INV-/i, '');
+    const badge = getInvoiceBadgeStatus(tx);
+    const cust = state.customers.find((c) => c['نام مشتری'] === tx['نام مشتری']);
     const invoicePayload = {
       invoiceNo: codeRaw,
       date: AbanData.formatShortJalaliDate(tx['تاریخ'] || AbanData.getTodayJalali(), false),
+      customerCode: cust ? cust['کد مشتری'] : '',
       customerName: tx['نام مشتری'] || 'مشتری گرامی',
       lines: reconstructStructuredLinesFromTx(tx),
       totalAmount: AbanData.parseAmount(tx['مبلغ (تومان)']),
-      alreadyRecorded: true
+      alreadyRecorded: true,
+      isDebtor: badge.cls === 'warn' || badge.cls === 'debtor'
     };
     openOfficialPdfModal(invoicePayload);
   }
@@ -968,12 +1062,21 @@
                   <strong>${escapeHtml(ln.itemName)}</strong>
                   <span class="inv-line-unit-price">قیمت واحد: ${AbanData.formatToman(f.unitPrice)}${holeBreakdown}</span>
                 </div>
-                <button type="button" class="icon-mini-btn" data-remove-line="${idx}" title="حذف ردیف" aria-label="حذف ردیف">
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                    <line x1="18" y1="6" x2="6" y2="18"></line>
-                    <line x1="6" y1="6" x2="18" y2="18"></line>
-                  </svg>
-                </button>
+                <div style="display:inline-flex;align-items:center;gap:4px;flex-shrink:0;">
+                  <button type="button" class="icon-mini-btn" data-edit-line-rate="${idx}" title="ویرایش نرخ" aria-label="ویرایش نرخ">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                      <path d="M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z"></path>
+                    </svg>
+                  </button>
+                  <button type="button" class="icon-mini-btn" data-remove-line="${idx}" title="حذف ردیف" aria-label="حذف ردیف">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                      <polyline points="3 6 5 6 21 6"></polyline>
+                      <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path>
+                      <path d="M10 11v6"></path>
+                      <path d="M14 11v6"></path>
+                    </svg>
+                  </button>
+                </div>
               </div>
 
               <div class="inv-line-bottom">
@@ -1018,6 +1121,35 @@
           `;
         })
         .join('');
+
+      linesEl.querySelectorAll('[data-edit-line-rate]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const idx = Number(btn.getAttribute('data-edit-line-rate'));
+          const ln = state.invoice.lines[idx];
+          if (!ln) return;
+          if (ln.holeCount > 0) {
+            const curHoleRate = ln.ratePerHole || Math.round(ln.unitPrice / ln.holeCount);
+            const raw = window.prompt(`نرخ هر حفره برای «${ln.itemName}» (تومان):`, String(curHoleRate));
+            if (raw === null) return;
+            const parsed = AbanData.parseAmount(raw);
+            if (parsed > 0) {
+              ln.ratePerHole = parsed;
+              ln.unitPrice = parsed * ln.holeCount;
+              ln.customPrice = true;
+              renderInvoiceBuilder();
+            }
+          } else {
+            const raw = window.prompt(`قیمت واحد برای «${ln.itemName}» (تومان):`, String(ln.unitPrice));
+            if (raw === null) return;
+            const parsed = AbanData.parseAmount(raw);
+            if (parsed > 0) {
+              ln.unitPrice = parsed;
+              ln.customPrice = true;
+              renderInvoiceBuilder();
+            }
+          }
+        });
+      });
 
       linesEl.querySelectorAll('[data-remove-line]').forEach((btn) => {
         btn.addEventListener('click', () => {
@@ -1129,11 +1261,69 @@
     if (confirmBtn) {
       confirmBtn.textContent = invoicePayload.alreadyRecorded ? 'چاپ / ذخیره PDF (A4)' : 'تایید، ثبت و صدور PDF';
     }
+    const showSettle = Boolean(invoicePayload.alreadyRecorded && invoicePayload.isDebtor);
+    $('pdf-modal-debtor-badge')?.classList.toggle('hidden', !showSettle);
+    $('btn-settle-invoice-modal')?.classList.toggle('hidden', !showSettle);
+
     openModal('pdf-preview-modal');
     requestAnimationFrame(() => {
       fitPdfPreviewScale();
       setTimeout(fitPdfPreviewScale, 120);
     });
+  }
+
+  async function handleSettleInvoiceFromModal() {
+    const inv = state.pendingModalInvoice;
+    if (!inv || !inv.isDebtor) return;
+
+    const okConfirm = window.confirm(
+      `آیا تسویه مبلغ ${AbanData.formatToman(inv.totalAmount)} برای فاکتور ${AbanData.toPersianDigits(inv.invoiceNo)} (${inv.customerName}) ثبت شود؟`
+    );
+    if (!okConfirm) return;
+
+    const btn = $('btn-settle-invoice-modal');
+    if (btn) btn.disabled = true;
+
+    try {
+      const cust = state.customers.find(
+        (c) => (inv.customerCode && c['کد مشتری'] === inv.customerCode) || c['نام مشتری'] === inv.customerName
+      );
+      const custCode = inv.customerCode || (cust ? cust['کد مشتری'] : '');
+      const today = AbanData.getTodayJalali();
+
+      if (custCode) {
+        const res = await AbanAPI.recordTransaction(
+          {
+            customerCode: custCode,
+            type: 'دریافت وجه',
+            amount: inv.totalAmount,
+            description: `تسویه فاکتور #${inv.invoiceNo}`,
+            date: today
+          },
+          state
+        );
+        if (cust) {
+          cust['مانده بدهی فعلی (تومان)'] = res.newBalance;
+          cust['تاریخ آخرین تراکنش'] = today;
+        }
+        if (res.transaction) {
+          res.transaction._rowIndex = state.transactions.length;
+          state.transactions.push(res.transaction);
+        }
+      }
+
+      AbanData.markInvoiceSettled(inv.invoiceNo);
+      inv.isDebtor = false;
+      $('pdf-modal-debtor-badge')?.classList.add('hidden');
+      $('btn-settle-invoice-modal')?.classList.add('hidden');
+
+      renderAllViews();
+      showToast(`تسویه فاکتور ${AbanData.toPersianDigits(inv.invoiceNo)} ثبت شد (پرداخت شده)`, 'success');
+    } catch (err) {
+      showToast(err?.message || 'خطا در ثبت تسویه فاکتور', 'error');
+    } finally {
+      if (btn) btn.disabled = false;
+    }
   }
 
   async function handleConfirmAndPrintFromModal() {
@@ -1146,7 +1336,13 @@
     try {
       if (!inv.alreadyRecorded && inv.customerCode) {
         const lineDesc = (inv.lines || [])
-          .map((l) => `${l.name || l.itemName} (${AbanData.toPersianDigits(l.qty)} عدد)`)
+          .map((l) => {
+            const nameStr = l.name || l.itemName || 'کالا';
+            const qtyStr = AbanData.toPersianDigits(l.qty);
+            const pricePart = l.unitPrice > 0 ? ` × ${AbanData.formatNumber(l.unitPrice)}` : '';
+            const discPart = l.discountPercent > 0 ? ` - تخفیف ${AbanData.toPersianDigits(l.discountPercent)}%` : '';
+            return `${nameStr} (${qtyStr} عدد${pricePart}${discPart})`;
+          })
           .join(' + ');
         const desc = `فاکتور #${inv.invoiceNo} | ${lineDesc}`;
         const res = await AbanAPI.recordTransaction(
@@ -1159,6 +1355,7 @@
           },
           state
         );
+        AbanData.saveInvoiceSnapshot(inv.invoiceNo, inv.lines, { totalAmount: inv.totalAmount });
         const cust = state.customers.find((c) => c['کد مشتری'] === inv.customerCode);
         if (cust) {
           cust['مانده بدهی فعلی (تومان)'] = res.newBalance;
@@ -1170,6 +1367,7 @@
 
         computeNextInvoiceNumber();
         state.invoice.lines = [];
+        $('voice-draft-banner')?.classList.add('hidden');
         renderAllViews();
         showToast(`فاکتور ${AbanData.toPersianDigits(inv.invoiceNo)} ثبت شد`, 'success');
       }
@@ -1662,6 +1860,7 @@
     });
 
     // PDF Modal Confirm & Share
+    $('btn-settle-invoice-modal')?.addEventListener('click', handleSettleInvoiceFromModal);
     $('btn-confirm-and-print-pdf')?.addEventListener('click', handleConfirmAndPrintFromModal);
     $('btn-share-invoice-modal')?.addEventListener('click', async () => {
       if (!state.pendingModalInvoice || !window.AbanPdfTools) return;
@@ -1790,7 +1989,7 @@
     async reloadFromBackend(showNotif = false) {
       await loadAllData(showNotif);
     },
-    loadInvoiceDraftIntoBuilder({ customerCode, lines = [] } = {}) {
+    loadInvoiceDraftIntoBuilder({ customerCode, lines = [], fromVoice = false } = {}) {
       if (customerCode) state.invoice.selectedCustomerCode = customerCode;
       if (Array.isArray(lines) && lines.length > 0) {
         state.invoice.lines = lines.map((l) => ({
@@ -1800,13 +1999,14 @@
           variantLabel: l.variantLabel || '',
           holeCount: Number(l.holeCount) || 0,
           ratePerHole: Number(l.ratePerHole) || 0,
-          customPrice: Boolean(l.variantLabel || l.holeCount > 0 || l.priceOverridden),
+          customPrice: true,
           unit: 'عدد',
           unitPrice: AbanData.parseAmount(l.unitPrice),
           discountPercent: Math.min(100, Math.max(0, Number(l.discountPercent) || 0)),
           qty: Math.max(1, Number(l.qty ?? l.totalQty ?? 1) || 1)
         }));
       }
+      $('voice-draft-banner')?.classList.toggle('hidden', !fromVoice);
       switchView('invoice');
       renderInvoiceBuilder();
     }

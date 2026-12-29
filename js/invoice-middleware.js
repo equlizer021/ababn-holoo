@@ -822,14 +822,60 @@
     return terms;
   }
 
+  /**
+   * Normalizes Persian spoken & numeric fractional pipe/collector sizes BEFORE spoken-number
+   * conversion so "یک و یک چهارم اینچ" is never mis-summed as "2 چهارم اینچ" and matches
+   * stored variants like "۱ و ۱/۴ اینچ", "۳/۴ اینچ", "۱/۲ اینچ", "1.25 اینچ", etc.
+   */
+  function normalizeSpokenSizePhrases(raw) {
+    let s = toLatinDigits(String(raw ?? ''))
+      .replace(/[آأإٱ]/g, 'ا')
+      .replace(/[يىئ]/g, 'ی')
+      .replace(/ك/g, 'ک')
+      .replace(/[ةۀ]/g, 'ه')
+      .replace(/[\u200c\u200d]/g, ' ')
+      .replace(/\s+/g, ' ');
+
+    // Compound mixed fractions first (longest first!)
+    s = s
+      .replace(/(?:یک|1)\s*و\s*(?:یک\s*چهارم|1\s*چهارم|1\s*\/\s*4|ربع)/g, ' sz1q4 ')
+      .replace(/\b1[./٫]25\b/g, ' sz1q4 ')
+      .replace(/(?:یک|1)\s*و\s*(?:سه\s*چهارم|3\s*چهارم|3\s*\/\s*4)/g, ' sz1q34 ')
+      .replace(/\b1[./٫]75\b/g, ' sz1q34 ')
+      .replace(/(?:یک|1)\s*و\s*(?:یک\s*دوم|1\s*دوم|1\s*\/\s*2|نیم)/g, ' sz1q2 ')
+      .replace(/\b1[./٫]5\b/g, ' sz1q2 ')
+      // Simple fractions
+      .replace(/(?:سه\s*چهارم|3\s*چهارم|3\s*\/\s*4|\b0[./٫]75\b)/g, ' sz3q4 ')
+      .replace(/(?:یک\s*دوم|1\s*دوم|1\s*\/\s*2|\bنیم\b|\b0[./٫]5\b)/g, ' sz1q2 ')
+      .replace(/(?:یک\s*چهارم|1\s*چهارم|1\s*\/\s*4|\bربع\b|\b0[./٫]25\b)/g, ' sz1q4 ');
+
+    return s.replace(/\s+/g, ' ').trim();
+  }
+
   function extractItemsFromText(rawText, catalogItems = []) {
-    const converted = convertSpokenNumbersInText(rawText);
+    const preNormalized = normalizeSpokenSizePhrases(rawText);
+    const converted = convertSpokenNumbersInText(preNormalized);
     if (!converted) return { items: [], remainingText: '', convertedText: '' };
 
     const terms = buildCatalogSearchTerms(catalogItems);
     const tokens = converted.split(' ').filter(Boolean);
     const consumed = new Array(tokens.length).fill(false);
     const foundItems = [];
+
+    // Precompute start indices of all product mentions so one item's scan never steals tokens from the next item
+    const productStarts = new Set();
+    for (let idx = 0; idx < tokens.length; idx += 1) {
+      for (const term of terms) {
+        const tt = term.phrase.split(' ');
+        if (idx + tt.length <= tokens.length) {
+          let m = true;
+          for (let k = 0; k < tt.length; k += 1) {
+            if (tokens[idx + k] !== tt[k]) { m = false; break; }
+          }
+          if (m) { productStarts.add(idx); break; }
+        }
+      }
+    }
 
     for (let i = 0; i < tokens.length; i += 1) {
       if (consumed[i]) continue;
@@ -873,9 +919,16 @@
         qtyStart = i - 1;
       }
 
-      // Look AFTER item for optional variant/size and (for کلکتور) hole count:
-      // e.g. "کلکتور 1 اینچ 10 حفره" or "کلکتور 1 و 1/4 اینچ 8 حفره" or "بالاتنه 1 اینچ"
+      // Compute safe scan boundary for this item's modifiers (stops at next product or conjunction "و")
       let afterIdx = i + matchedLen;
+      let itemEndBound = Math.min(tokens.length, afterIdx + 10);
+      for (let b = afterIdx; b < itemEndBound; b += 1) {
+        if (tokens[b] === 'و' || productStarts.has(b)) {
+          itemEndBound = b;
+          break;
+        }
+      }
+
       let variantLabel = '';
       let variantPrice = 0;
       let holeCount = 0;
@@ -888,21 +941,20 @@
           ? globalScope.AbanData.getVariantsForProduct(matchedTerm.canonical)
           : [];
 
-      // Try matching defined variants (longest phrase first) in a short window after the product
+      // Try matching defined variants (longest phrase first) anywhere in this item's window (before OR after holeCount!)
       if (productVariants.length > 0) {
         const sortedVariants = [...productVariants]
           .map((v) => ({
             raw: v,
-            normTokens: normalizeFa(v.label).split(' ').filter(Boolean)
+            normTokens: convertSpokenNumbersInText(normalizeSpokenSizePhrases(v.label)).split(' ').filter(Boolean)
           }))
           .filter((v) => v.normTokens.length > 0)
           .sort((a, b) => b.normTokens.length - a.normTokens.length);
 
-        const maxScan = Math.min(tokens.length, afterIdx + 5);
-        for (let scan = afterIdx; scan < maxScan && !variantLabel; scan += 1) {
+        for (let scan = afterIdx; scan < itemEndBound && !variantLabel; scan += 1) {
           if (consumed[scan]) continue;
           for (const sv of sortedVariants) {
-            if (scan + sv.normTokens.length > tokens.length) continue;
+            if (scan + sv.normTokens.length > itemEndBound) continue;
             let allMatch = true;
             for (let k = 0; k < sv.normTokens.length; k += 1) {
               if (consumed[scan + k] || tokens[scan + k] !== sv.normTokens[k]) {
@@ -921,10 +973,9 @@
         }
       }
 
-      // For کلکتور, look for "<N> حفره" / "<N> شاخه" in a short window after product/variant
+      // For کلکتور, look for "<N> حفره" / "<N> شاخه" anywhere in this item's window
       if (isCollector) {
-        const maxHoleScan = Math.min(tokens.length - 1, i + matchedLen + 7);
-        for (let scan = i + matchedLen; scan < maxHoleScan; scan += 1) {
+        for (let scan = i + matchedLen; scan < itemEndBound - 1; scan += 1) {
           if (consumed[scan] || consumed[scan + 1]) continue;
           if (/^\d+$/.test(tokens[scan]) && /^(حفره|حفره‌ای|حفره ای|شاخه|خروجی)$/.test(tokens[scan + 1])) {
             const hVal = Number(tokens[scan]);

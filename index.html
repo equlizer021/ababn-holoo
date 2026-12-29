@@ -16,7 +16,7 @@
     href="https://fonts.googleapis.com/css2?family=Vazirmatn:wght@400;500;600;700;800&display=swap"
     rel="stylesheet"
   />
-  <link rel="stylesheet" href="styles.css?v=17.5" />
+  <link rel="stylesheet" href="styles.css?v=17.6" />
 </head>
 <body data-section="dashboard">
   <!-- =====================================================================
@@ -142,6 +142,15 @@
           <div class="step-progress-track">
             <div class="step-progress-bar" id="invoice-step-bar" style="width: 50%;"></div>
           </div>
+        </div>
+
+        <div id="voice-draft-banner" class="voice-draft-banner hidden" role="status">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z"></path>
+            <path d="M19 10v2a7 7 0 0 1-14 0v-2"></path>
+            <line x1="12" y1="19" x2="12" y2="22"></line>
+          </svg>
+          <span>پیش‌نویس از ویس آماده شد · قبل از ثبت بررسی کنید</span>
         </div>
 
         <!-- Step 1: Select Customer -->
@@ -696,11 +705,14 @@
     </div>
   </div>
 
-  <!-- Modal 4: A4 Official PDF Invoice Preview, Confirm & Share -->
+  <!-- Modal 4: A4 Official PDF Invoice Preview, Confirm, Settle & Share -->
   <div id="pdf-preview-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="پیش‌نمایش فاکتور رسمی">
     <div class="modal-card modal-card-wide">
       <div class="modal-card-head">
-        <h3 id="pdf-modal-title">پیش‌نمایش فاکتور رسمی A4</h3>
+        <div class="pdf-modal-title-wrap">
+          <h3 id="pdf-modal-title">پیش‌نمایش فاکتور رسمی A4</h3>
+          <span id="pdf-modal-debtor-badge" class="pdf-debtor-badge hidden">بدهکار</span>
+        </div>
         <button type="button" class="icon-mini-btn" data-close-modal="pdf-preview-modal" aria-label="بستن">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
             <line x1="18" y1="6" x2="6" y2="18"></line>
@@ -712,6 +724,12 @@
       <div id="pdf-modal-paper-host" class="pdf-modal-paper-host"></div>
 
       <div class="pdf-modal-actions">
+        <button type="button" class="btn-settle-emerald hidden" id="btn-settle-invoice-modal">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="20 6 9 17 4 12"></polyline>
+          </svg>
+          <span>ثبت تسویه (تغییر به پرداخت شده)</span>
+        </button>
         <button type="button" class="primary-teal-block-btn" id="btn-confirm-and-print-pdf">
           تایید، ثبت و صدور PDF
         </button>
@@ -772,14 +790,14 @@
   <!-- Dedicated Print Mount for @media print -->
   <div id="dedicated-print-mount"></div>
 
-  <script src="js/data.js?v=17.5"></script>
-  <script src="js/api.js?v=17.5"></script>
-  <script src="js/invoice-middleware.js?v=17.5"></script>
-  <script src="js/brain.js?v=17.5"></script>
-  <script src="js/pdf-tools.js?v=17.5"></script>
-  <script src="js/tinyasr-engine.js?v=17.5"></script>
-  <script src="js/app.js?v=17.5"></script>
-  <script src="js/ai-assistant.js?v=17.5"></script>
+  <script src="js/data.js?v=17.6"></script>
+  <script src="js/api.js?v=17.6"></script>
+  <script src="js/invoice-middleware.js?v=17.6"></script>
+  <script src="js/brain.js?v=17.6"></script>
+  <script src="js/pdf-tools.js?v=17.6"></script>
+  <script src="js/tinyasr-engine.js?v=17.6"></script>
+  <script src="js/app.js?v=17.6"></script>
+  <script src="js/ai-assistant.js?v=17.6"></script>
   <script>
     if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
       window.addEventListener('load', () => {

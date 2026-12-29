@@ -331,6 +331,77 @@ window.AbanData = (function () {
   // PRE-CONFIGURED OFFICIAL 6 ITEMS, VARIANTS/SIZES & REALISTIC DEMO DATASET
   // =========================================================================
   const VARIANTS_STORAGE_KEY = 'aban_product_variants_v1';
+  const INVOICE_SNAPSHOTS_KEY = 'aban_invoice_snapshots_v1';
+  const SETTLED_INVOICES_KEY = 'aban_settled_invoices_v1';
+
+  function saveInvoiceSnapshot(invoiceNo, lines = [], meta = {}) {
+    const key = toEnglishDigits(String(invoiceNo || '').replace(/^#|^INV-/i, '')).trim();
+    if (!key || !Array.isArray(lines) || lines.length === 0) return;
+    try {
+      if (typeof localStorage === 'undefined') return;
+      const raw = localStorage.getItem(INVOICE_SNAPSHOTS_KEY);
+      const map = raw ? JSON.parse(raw) : {};
+      map[key] = {
+        lines: lines.map((l) => ({
+          name: String(l.name || l.itemName || 'کالا').trim(),
+          baseName: String(l.baseName || '').trim(),
+          variantLabel: String(l.variantLabel || '').trim(),
+          holeCount: Number(l.holeCount) || 0,
+          ratePerHole: Number(l.ratePerHole) || 0,
+          qty: Math.max(1, Number(l.qty) || 1),
+          unit: 'عدد',
+          unitPrice: parseAmount(l.unitPrice),
+          discountPercent: Math.min(100, Math.max(0, Number(l.discountPercent) || 0)),
+          discountAmount: parseAmount(l.discountAmount || 0),
+          lineTotal: parseAmount(l.lineTotal ?? l.rowTotal ?? 0)
+        })),
+        totalAmount: parseAmount(meta.totalAmount || 0),
+        savedAt: Date.now()
+      };
+      localStorage.setItem(INVOICE_SNAPSHOTS_KEY, JSON.stringify(map));
+    } catch (e) {}
+  }
+
+  function getInvoiceSnapshot(invoiceNo) {
+    const key = toEnglishDigits(String(invoiceNo || '').replace(/^#|^INV-/i, '')).trim();
+    if (!key) return null;
+    try {
+      if (typeof localStorage === 'undefined') return null;
+      const raw = localStorage.getItem(INVOICE_SNAPSHOTS_KEY);
+      if (!raw) return null;
+      const map = JSON.parse(raw);
+      return map && map[key] ? map[key] : null;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function markInvoiceSettled(invoiceNo) {
+    const key = toEnglishDigits(String(invoiceNo || '').replace(/^#|^INV-/i, '')).trim();
+    if (!key) return;
+    try {
+      if (typeof localStorage === 'undefined') return;
+      const raw = localStorage.getItem(SETTLED_INVOICES_KEY);
+      const arr = raw ? JSON.parse(raw) : [];
+      if (Array.isArray(arr) && !arr.includes(key)) {
+        arr.push(key);
+        localStorage.setItem(SETTLED_INVOICES_KEY, JSON.stringify(arr));
+      }
+    } catch (e) {}
+  }
+
+  function isInvoiceMarkedSettled(invoiceNo) {
+    const key = toEnglishDigits(String(invoiceNo || '').replace(/^#|^INV-/i, '')).trim();
+    if (!key) return false;
+    try {
+      if (typeof localStorage === 'undefined') return false;
+      const raw = localStorage.getItem(SETTLED_INVOICES_KEY);
+      const arr = raw ? JSON.parse(raw) : [];
+      return Array.isArray(arr) && arr.includes(key);
+    } catch (e) {
+      return false;
+    }
+  }
 
   const OFFICIAL_SIX_PRODUCTS = [
     { code: 'P-101', name: 'کلکتور', defaultPrice: 4650000, isCollector: true },
@@ -736,6 +807,10 @@ window.AbanData = (function () {
     updateProductVariant,
     deleteProductVariant,
     formatItemDisplayName,
+    saveInvoiceSnapshot,
+    getInvoiceSnapshot,
+    markInvoiceSettled,
+    isInvoiceMarkedSettled,
     getCoreDefaultItems,
     getOfficialCatalogItems,
     getDemoDataset,
