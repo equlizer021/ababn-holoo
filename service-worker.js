@@ -3,7 +3,7 @@
  * Caches ONLY static shell assets & TinyASR WASM/model files.
  * NEVER caches Google Sheets Apps Script API, Groq API, or Gemini API responses.
  */
-const STATIC_CACHE = 'aban-static-v17.6';
+const STATIC_CACHE = 'aban-static-v17.7';
 const TINYASR_CACHE = 'aban-tinyasr-v1';
 
 const STATIC_ASSETS = [

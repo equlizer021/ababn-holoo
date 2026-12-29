@@ -171,19 +171,40 @@
       .join(' + ');
     const description = `فاکتور #${payload.invoiceNo} | ${lineDesc}`;
 
+    const itemsSnapshot = (payload.lines || []).map((l) => {
+      const qty = Math.max(1, Number(l.qty) || 1);
+      const unitPrice = AbanData.parseAmount(l.unitPrice);
+      const grossTotal = qty * unitPrice;
+      const discountPercent = Math.min(100, Math.max(0, Number(l.discountPercent) || 0));
+      const discountAmount = discountPercent > 0
+        ? Math.round((grossTotal * discountPercent) / 100)
+        : AbanData.parseAmount(l.discountAmount || 0);
+      return {
+        name: String(l.name || 'کالا').trim(),
+        size: String(l.size || l.variantLabel || '').trim(),
+        holes: Number(l.holes ?? l.holeCount) || 0,
+        qty,
+        unit: 'عدد',
+        unitPrice,
+        grossTotal,
+        discountPercent,
+        discountAmount,
+        lineTotal: Math.max(0, grossTotal - discountAmount)
+      };
+    });
+
     const res = await AbanAPI.recordTransaction(
       {
         customerCode: payload.customerCode,
         type: 'فاکتور فروش',
         amount: payload.totalAmount,
         description,
-        date: payload.date
+        date: payload.date,
+        invoiceNo: payload.invoiceNo,
+        itemsSnapshot
       },
       appState
     );
-    if (window.AbanData && typeof AbanData.saveInvoiceSnapshot === 'function') {
-      AbanData.saveInvoiceSnapshot(payload.invoiceNo, payload.lines, { totalAmount: payload.totalAmount });
-    }
 
     const cust = (appState.customers || []).find((c) => c['کد مشتری'] === payload.customerCode);
     if (cust) {

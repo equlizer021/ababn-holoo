@@ -333,6 +333,7 @@ window.AbanData = (function () {
   const VARIANTS_STORAGE_KEY = 'aban_product_variants_v1';
   const INVOICE_SNAPSHOTS_KEY = 'aban_invoice_snapshots_v1';
   const SETTLED_INVOICES_KEY = 'aban_settled_invoices_v1';
+  const DELETED_INVOICES_KEY = 'aban_deleted_invoices_v1';
 
   function saveInvoiceSnapshot(invoiceNo, lines = [], meta = {}) {
     const key = toEnglishDigits(String(invoiceNo || '').replace(/^#|^INV-/i, '')).trim();
@@ -342,19 +343,32 @@ window.AbanData = (function () {
       const raw = localStorage.getItem(INVOICE_SNAPSHOTS_KEY);
       const map = raw ? JSON.parse(raw) : {};
       map[key] = {
-        lines: lines.map((l) => ({
-          name: String(l.name || l.itemName || 'کالا').trim(),
-          baseName: String(l.baseName || '').trim(),
-          variantLabel: String(l.variantLabel || '').trim(),
-          holeCount: Number(l.holeCount) || 0,
-          ratePerHole: Number(l.ratePerHole) || 0,
-          qty: Math.max(1, Number(l.qty) || 1),
-          unit: 'عدد',
-          unitPrice: parseAmount(l.unitPrice),
-          discountPercent: Math.min(100, Math.max(0, Number(l.discountPercent) || 0)),
-          discountAmount: parseAmount(l.discountAmount || 0),
-          lineTotal: parseAmount(l.lineTotal ?? l.rowTotal ?? 0)
-        })),
+        lines: lines.map((l) => {
+          const qty = Math.max(1, Number(l.qty) || 1);
+          const unitPrice = parseAmount(l.unitPrice);
+          const grossTotal = qty * unitPrice;
+          const discountPercent = Math.min(100, Math.max(0, Number(l.discountPercent) || 0));
+          const discountAmount = discountPercent > 0
+            ? Math.round((grossTotal * discountPercent) / 100)
+            : parseAmount(l.discountAmount || 0);
+          const lineTotal = Math.max(0, grossTotal - discountAmount);
+          return {
+            name: String(l.name || l.itemName || 'کالا').trim(),
+            baseName: String(l.baseName || '').trim(),
+            size: String(l.size || l.variantLabel || '').trim(),
+            variantLabel: String(l.variantLabel || l.size || '').trim(),
+            holes: Number(l.holes ?? l.holeCount) || 0,
+            holeCount: Number(l.holeCount ?? l.holes) || 0,
+            ratePerHole: Number(l.ratePerHole) || 0,
+            qty,
+            unit: 'عدد',
+            unitPrice,
+            grossTotal,
+            discountPercent,
+            discountAmount,
+            lineTotal
+          };
+        }),
         totalAmount: parseAmount(meta.totalAmount || 0),
         savedAt: Date.now()
       };
@@ -373,6 +387,48 @@ window.AbanData = (function () {
       return map && map[key] ? map[key] : null;
     } catch (e) {
       return null;
+    }
+  }
+
+  function deleteInvoiceSnapshot(invoiceNo) {
+    const key = toEnglishDigits(String(invoiceNo || '').replace(/^#|^INV-/i, '')).trim();
+    if (!key) return;
+    try {
+      if (typeof localStorage === 'undefined') return;
+      const raw = localStorage.getItem(INVOICE_SNAPSHOTS_KEY);
+      if (!raw) return;
+      const map = JSON.parse(raw);
+      if (map && map[key]) {
+        delete map[key];
+        localStorage.setItem(INVOICE_SNAPSHOTS_KEY, JSON.stringify(map));
+      }
+    } catch (e) {}
+  }
+
+  function markInvoiceDeleted(invoiceNo) {
+    const key = toEnglishDigits(String(invoiceNo || '').replace(/^#|^INV-/i, '')).trim();
+    if (!key) return;
+    try {
+      if (typeof localStorage === 'undefined') return;
+      const raw = localStorage.getItem(DELETED_INVOICES_KEY);
+      const arr = raw ? JSON.parse(raw) : [];
+      if (Array.isArray(arr) && !arr.includes(key)) {
+        arr.push(key);
+        localStorage.setItem(DELETED_INVOICES_KEY, JSON.stringify(arr));
+      }
+    } catch (e) {}
+  }
+
+  function isInvoiceDeleted(invoiceNo) {
+    const key = toEnglishDigits(String(invoiceNo || '').replace(/^#|^INV-/i, '')).trim();
+    if (!key) return false;
+    try {
+      if (typeof localStorage === 'undefined') return false;
+      const raw = localStorage.getItem(DELETED_INVOICES_KEY);
+      const arr = raw ? JSON.parse(raw) : [];
+      return Array.isArray(arr) && arr.includes(key);
+    } catch (e) {
+      return false;
     }
   }
 
@@ -718,6 +774,10 @@ window.AbanData = (function () {
         'وضعیت تحویل': raw[7] ? String(raw[7]).trim() : undefined
       };
     }
+    let parsedSnapshot = Array.isArray(raw.itemsSnapshot) ? raw.itemsSnapshot : null;
+    if (!parsedSnapshot && typeof raw.itemsJson === 'string' && raw.itemsJson.trim().startsWith('[')) {
+      try { parsedSnapshot = JSON.parse(raw.itemsJson); } catch (e) {}
+    }
     return {
       _rowIndex: typeof raw._rowIndex === 'number' ? raw._rowIndex : idx,
       'تاریخ': toEnglishDigits(String(raw['تاریخ'] ?? raw.date ?? '')).trim(),
@@ -733,7 +793,8 @@ window.AbanData = (function () {
       'توضیحات / شماره پیگیری': String(
         raw['توضیحات / شماره پیگیری'] ?? raw['توضیحات'] ?? raw.description ?? ''
       ).trim(),
-      'وضعیت تحویل': raw['وضعیت تحویل'] ?? raw.deliveryStatus ?? undefined
+      'وضعیت تحویل': raw['وضعیت تحویل'] ?? raw.deliveryStatus ?? undefined,
+      itemsSnapshot: parsedSnapshot
     };
   }
 
@@ -809,8 +870,11 @@ window.AbanData = (function () {
     formatItemDisplayName,
     saveInvoiceSnapshot,
     getInvoiceSnapshot,
+    deleteInvoiceSnapshot,
     markInvoiceSettled,
     isInvoiceMarkedSettled,
+    markInvoiceDeleted,
+    isInvoiceDeleted,
     getCoreDefaultItems,
     getOfficialCatalogItems,
     getDemoDataset,

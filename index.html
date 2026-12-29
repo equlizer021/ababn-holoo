@@ -16,7 +16,7 @@
     href="https://fonts.googleapis.com/css2?family=Vazirmatn:wght@400;500;600;700;800&display=swap"
     rel="stylesheet"
   />
-  <link rel="stylesheet" href="styles.css?v=17.6" />
+  <link rel="stylesheet" href="styles.css?v=17.7" />
 </head>
 <body data-section="dashboard">
   <!-- =====================================================================
@@ -744,7 +744,16 @@
             </svg>
             <span>ارسال به واتساپ / تلگرام</span>
           </button>
-          <button type="button" class="outline-btn" data-close-modal="pdf-preview-modal">ویرایش / بازگشت</button>
+          <button type="button" class="btn-delete-invoice-soft hidden" id="btn-delete-invoice-modal">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="3 6 5 6 21 6"></polyline>
+              <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path>
+              <path d="M10 11v6"></path>
+              <path d="M14 11v6"></path>
+            </svg>
+            <span>حذف فاکتور</span>
+          </button>
+          <button type="button" class="outline-btn" id="btn-pdf-modal-back" data-close-modal="pdf-preview-modal">ویرایش / بازگشت</button>
         </div>
       </div>
     </div>
@@ -790,14 +799,14 @@
   <!-- Dedicated Print Mount for @media print -->
   <div id="dedicated-print-mount"></div>
 
-  <script src="js/data.js?v=17.6"></script>
-  <script src="js/api.js?v=17.6"></script>
-  <script src="js/invoice-middleware.js?v=17.6"></script>
-  <script src="js/brain.js?v=17.6"></script>
-  <script src="js/pdf-tools.js?v=17.6"></script>
-  <script src="js/tinyasr-engine.js?v=17.6"></script>
-  <script src="js/app.js?v=17.6"></script>
-  <script src="js/ai-assistant.js?v=17.6"></script>
+  <script src="js/data.js?v=17.7"></script>
+  <script src="js/api.js?v=17.7"></script>
+  <script src="js/invoice-middleware.js?v=17.7"></script>
+  <script src="js/brain.js?v=17.7"></script>
+  <script src="js/pdf-tools.js?v=17.7"></script>
+  <script src="js/tinyasr-engine.js?v=17.7"></script>
+  <script src="js/app.js?v=17.7"></script>
+  <script src="js/ai-assistant.js?v=17.7"></script>
   <script>
     if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
       window.addEventListener('load', () => {

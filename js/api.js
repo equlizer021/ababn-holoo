@@ -565,12 +565,16 @@ window.AbanAPI = (function () {
     }
   }
 
-  // API 5: recordTransaction
-  async function recordTransaction({ customerCode, type, amount, description, date }, currentState = null) {
+  // API 5: recordTransaction (includes immutable invoice itemsSnapshot in state, localStorage & remote Apps Script payload)
+  async function recordTransaction(
+    { customerCode, type, amount, description, date, invoiceNo = '', itemsSnapshot = null },
+    currentState = null
+  ) {
     const cleanAmount = AbanData.parseAmount(amount);
     const cleanDate = date || AbanData.getTodayJalali();
     const cleanType = String(type || 'فاکتور فروش').trim();
     const cleanDesc = String(description || '').trim();
+    const cleanSnapshot = Array.isArray(itemsSnapshot) && itemsSnapshot.length > 0 ? itemsSnapshot : null;
 
     const isPayment =
       cleanType.includes('دریافت') ||
@@ -592,17 +596,28 @@ window.AbanAPI = (function () {
       'مبلغ (تومان)': cleanAmount,
       'مانده قبلی': prevBalance,
       'مانده جدید': newBalance,
-      'توضیحات / شماره پیگیری': cleanDesc
+      'توضیحات / شماره پیگیری': cleanDesc,
+      itemsSnapshot: cleanSnapshot
     };
 
+    if (invoiceNo && cleanSnapshot && typeof AbanData.saveInvoiceSnapshot === 'function') {
+      AbanData.saveInvoiceSnapshot(invoiceNo, cleanSnapshot, { totalAmount: cleanAmount });
+    }
+
     try {
-      const remote = await callRemote('recordTransaction', {
+      const remotePayload = {
         customerCode,
         type: cleanType,
         amount: cleanAmount,
         description: cleanDesc,
         date: cleanDate
-      });
+      };
+      if (invoiceNo) remotePayload.invoiceNo = String(invoiceNo);
+      if (cleanSnapshot) {
+        remotePayload.itemsSnapshot = cleanSnapshot;
+        remotePayload.itemsJson = JSON.stringify(cleanSnapshot);
+      }
+      const remote = await callRemote('recordTransaction', remotePayload);
       return {
         mode: 'live',
         status: 'ok',
@@ -632,6 +647,61 @@ window.AbanAPI = (function () {
         newBalance: txRecord['مانده جدید'],
         reason: err?.message
       };
+    }
+  }
+
+  // API 5B: deleteTransaction (removes invoice from local state/demo storage & Google Apps Script)
+  async function deleteTransaction(
+    { invoiceNo = '', rowIndex, customerCode = '', customerName = '', amount = 0, date = '', description = '', wasDebtor = false },
+    currentState = null
+  ) {
+    const cleanAmount = AbanData.parseAmount(amount);
+    const cleanDate = AbanData.toEnglishDigits(String(date || '')).trim();
+    const cleanInvNo = AbanData.toEnglishDigits(String(invoiceNo || '').replace(/^#|^INV-/i, '')).trim();
+
+    if (cleanInvNo) {
+      if (typeof AbanData.deleteInvoiceSnapshot === 'function') AbanData.deleteInvoiceSnapshot(cleanInvNo);
+      if (typeof AbanData.markInvoiceDeleted === 'function') AbanData.markInvoiceDeleted(cleanInvNo);
+    }
+
+    let remoteMode = 'demo';
+    try {
+      const remote = await callRemote('deleteTransaction', {
+        invoiceNo: cleanInvNo,
+        rowIndex,
+        customerCode,
+        customerName,
+        amount: cleanAmount,
+        date: cleanDate,
+        description
+      });
+      remoteMode = 'live';
+      return { mode: remoteMode, status: 'ok', remote };
+    } catch (err) {
+      // If remote deleteTransaction isn't deployed or demo mode is active, update local demo storage cleanly
+      const demo = loadDemoStorage();
+      const idxToRemove = demo.transactions.findIndex((t, idx) => {
+        if (cleanInvNo && AbanData.extractInvoiceCode(t, idx).replace(/^#|^INV-/i, '') === cleanInvNo) return true;
+        return (
+          t['نام مشتری'] === customerName &&
+          AbanData.parseAmount(t['مبلغ (تومان)']) === cleanAmount &&
+          (!cleanDate || AbanData.formatShortJalaliDate(t['تاریخ'] || '', false) === cleanDate)
+        );
+      });
+      if (idxToRemove >= 0) {
+        demo.transactions.splice(idxToRemove, 1);
+      }
+      if (wasDebtor && cleanAmount > 0) {
+        const demoCust = demo.customers.find(
+          (c) => (customerCode && c['کد مشتری'] === customerCode) || c['نام مشتری'] === customerName
+        );
+        if (demoCust) {
+          const cur = AbanData.parseAmount(demoCust['مانده بدهی فعلی (تومان)']);
+          demoCust['مانده بدهی فعلی (تومان)'] = Math.max(0, cur - cleanAmount);
+        }
+      }
+      saveDemoStorage(demo);
+      return { mode: 'demo', status: 'ok', reason: err?.message };
     }
   }
 
@@ -1422,6 +1492,7 @@ window.AbanAPI = (function () {
     addItem,
     addCustomer,
     recordTransaction,
+    deleteTransaction,
     updateTransactionDelivery,
     updateTransactionNote,
     getGroqApiKey,

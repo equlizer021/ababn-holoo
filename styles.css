@@ -2904,11 +2904,52 @@ html[data-theme="dark"] .voice-draft-banner {
   align-items: center;
   padding: 2px 9px;
   border-radius: 999px;
-  background: #D97706;
-  color: #FFFFFF;
+  background: rgba(217, 119, 6, 0.18);
+  border: 1px solid rgba(217, 119, 6, 0.45);
+  color: #D97706;
   font-size: 0.72rem;
   font-weight: 800;
   white-space: nowrap;
+}
+
+.pdf-debtor-badge.paid {
+  background: rgba(21, 128, 61, 0.16);
+  border-color: rgba(21, 128, 61, 0.45);
+  color: #15803D;
+}
+
+html[data-theme="dark"] .pdf-debtor-badge {
+  color: #FBBF24;
+}
+
+html[data-theme="dark"] .pdf-debtor-badge.paid {
+  color: #4ADE80;
+}
+
+.btn-delete-invoice-soft {
+  height: 42px;
+  padding: 0 14px;
+  border-radius: 10px;
+  background: rgba(220, 38, 38, 0.08);
+  border: 1px solid rgba(220, 38, 38, 0.35);
+  color: #DC2626;
+  font-size: 0.85rem;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+}
+
+.btn-delete-invoice-soft:hover {
+  background: rgba(220, 38, 38, 0.16);
+  border-color: rgba(220, 38, 38, 0.55);
+}
+
+html[data-theme="dark"] .btn-delete-invoice-soft {
+  background: rgba(239, 68, 68, 0.1);
+  border-color: rgba(248, 113, 113, 0.35);
+  color: #F87171;
 }
 
 .btn-settle-emerald {
