@@ -5,8 +5,8 @@
 (function () {
   'use strict';
 
-  const HOLD_THRESHOLD_MS = 210;
-  const CANCEL_SWIPE_PX = 55;
+  const HOLD_THRESHOLD_MS = 160;
+  const CANCEL_SWIPE_PX = 82;
 
   const aiState = {
     isOpen: false,
@@ -144,6 +144,9 @@
         qty: it.qty,
         unit: 'عدد',
         unitPrice: it.unitPrice,
+        grossTotal: it.grossTotal || (it.qty * it.unitPrice),
+        discountPercent: Number(it.discountPercent) || 0,
+        discountAmount: Number(it.discountAmount) || 0,
         lineTotal: it.lineTotal
       })),
       totalAmount: draft.total,
@@ -206,11 +209,16 @@
 
     const itemsRowsHtml = payload.lines
       .map(
-        (ln) => `
+        (ln) => {
+          const discTag = ln.discountPercent > 0
+            ? ` · ${AbanData.toPersianDigits(ln.discountPercent)}٪ تخفیف`
+            : '';
+          return `
         <div class="amo-pdf-row">
           <span>${escapeHtml(ln.name)}</span>
-          <span>${AbanData.toPersianDigits(ln.qty)} عدد</span>
-        </div>`
+          <span>${AbanData.toPersianDigits(ln.qty)} عدد${discTag}</span>
+        </div>`;
+        }
       )
       .join('');
 
@@ -500,6 +508,34 @@
     });
   }
 
+  function closeHoldVoiceSheet() {
+    $('hold-voice-backdrop')?.classList.add('hidden');
+    $('hold-voice-sheet')?.classList.add('hidden');
+    $('hold-review-box')?.classList.add('hidden');
+    $('hold-waveform')?.classList.remove('hidden');
+    $('hold-live-transcript')?.classList.remove('hidden');
+    $('hold-gesture-hint')?.classList.remove('hidden');
+    renderWaveformBars([]);
+  }
+
+  function showHoldTranscriptReview(transcriptText) {
+    $('hold-voice-backdrop')?.classList.remove('hidden');
+    $('hold-voice-sheet')?.classList.remove('hidden', 'cancelling');
+    $('hold-waveform')?.classList.add('hidden');
+    $('hold-live-transcript')?.classList.add('hidden');
+    $('hold-gesture-hint')?.classList.add('hidden');
+    $('hold-review-box')?.classList.remove('hidden');
+
+    const ta = $('hold-review-input');
+    if (ta) {
+      ta.value = transcriptText;
+      setTimeout(() => {
+        ta.focus();
+        ta.setSelectionRange(ta.value.length, ta.value.length);
+      }, 40);
+    }
+  }
+
   async function beginHoldRecording(startX = 0, sourceBtn = null) {
     if (aiState.isHolding || aiState.isBusy) return;
     aiState.isHolding = true;
@@ -512,9 +548,14 @@
     $('hold-voice-backdrop')?.classList.remove('hidden');
     const sheet = $('hold-voice-sheet');
     sheet?.classList.remove('hidden', 'cancelling');
+    $('hold-review-box')?.classList.add('hidden');
+    $('hold-waveform')?.classList.remove('hidden');
+    $('hold-live-transcript')?.classList.remove('hidden');
+    $('hold-gesture-hint')?.classList.remove('hidden');
+
     if ($('hold-live-transcript')) $('hold-live-transcript').textContent = 'در حال گوش دادن...';
     if ($('hold-gesture-hint')) {
-      $('hold-gesture-hint').querySelector('span').textContent = 'برای لغو به چپ بکشید · رها کنید تا ارسال شود';
+      $('hold-gesture-hint').querySelector('span').textContent = 'برای لغو به چپ بکشید · رها کنید تا تکمیل شود';
     }
     updateHoldTimerDisplay();
     aiState.holdTimerId = setInterval(updateHoldTimerDisplay, 250);
@@ -531,6 +572,12 @@
             badge.textContent = mode === 'tinyasr' ? 'TinyASR آفلاین' : 'TinyASR · تشخیص گفتار فارسی';
           }
         },
+        onStatus: (st) => {
+          if (st === 'flushing') {
+            const hintSpan = $('hold-gesture-hint')?.querySelector('span');
+            if (hintSpan) hintSpan.textContent = 'در حال تکمیل آخرین کلمات جمله...';
+          }
+        },
         onLevels: (bars) => {
           renderWaveformBars(bars);
         },
@@ -543,6 +590,7 @@
         }
       });
     } catch (err) {
+      console.error('[AbanVoice] beginHoldRecording failed:', err);
       await finishHoldRecording(true, sourceBtn);
       window.AbanApp?.showToast('دسترسی به میکروفون امکان‌پذیر نشد', 'error');
     }
@@ -560,28 +608,36 @@
     sourceBtn?.classList.remove('recording');
     $('ai-assistant-fab')?.classList.remove('recording');
     $('ai-mic-btn')?.classList.remove('recording');
-    $('hold-voice-backdrop')?.classList.add('hidden');
-    $('hold-voice-sheet')?.classList.add('hidden');
-    renderWaveformBars([]);
 
-    let result = { cancelled: wasCancelled, text: '' };
+    if (wasCancelled) {
+      closeHoldVoiceSheet();
+    } else {
+      const hintSpan = $('hold-gesture-hint')?.querySelector('span');
+      if (hintSpan) hintSpan.textContent = 'در حال تکمیل آخرین کلمات جمله...';
+    }
+
+    let result = { cancelled: wasCancelled, text: '', errors: [] };
     if (window.AbanTinyASR) {
       result = await AbanTinyASR.stopHoldSession({ cancel: wasCancelled });
     }
 
     if (wasCancelled || result.cancelled) {
+      closeHoldVoiceSheet();
       window.AbanApp?.showToast('ضبط صوتی لغو شد', 'info');
       return;
     }
 
     const finalTranscript = String(result.text || aiState.liveTranscript || '').trim();
     if (!finalTranscript) {
+      closeHoldVoiceSheet();
       openChatSheet();
-      window.AbanApp?.showToast('صدایی تشخیص داده نشد؛ دوباره نگه دارید یا تایپ کنید', 'info');
+      const errDetail = result.errors && result.errors.length ? ` (${result.errors[0]})` : '';
+      window.AbanApp?.showToast(`صدایی تشخیص داده نشد${errDetail}؛ دوباره نگه دارید یا تایپ کنید`, 'info');
       return;
     }
 
-    await handleUserCommand(finalTranscript, { fromVoice: true });
+    // Show full heard sentence for 1-tap verification / digit edit before sending!
+    showHoldTranscriptReview(finalTranscript);
   }
 
   function bindHoldToTalkButton(btn, { openChatOnShortTap = false } = {}) {
@@ -597,6 +653,8 @@
         holdDelayTimer = null;
       }
     };
+
+    btn.addEventListener('contextmenu', (e) => e.preventDefault());
 
     btn.addEventListener('pointerdown', (e) => {
       if (e.button && e.button !== 0) return;
@@ -828,6 +886,29 @@
       if (f) handleFileSelected(f);
     });
     $('ai-attachment-remove')?.addEventListener('click', clearPendingAttachment);
+
+    // Hold-to-Talk Transcript Review Box actions
+    $('btn-hold-review-cancel')?.addEventListener('click', () => {
+      closeHoldVoiceSheet();
+    });
+    const submitHoldReview = () => {
+      const ta = $('hold-review-input');
+      const val = ta ? ta.value.trim() : '';
+      closeHoldVoiceSheet();
+      if (val) {
+        handleUserCommand(val, { fromVoice: true });
+      }
+    };
+    $('btn-hold-review-send')?.addEventListener('click', submitHoldReview);
+    $('hold-review-input')?.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && !e.shiftKey) {
+        e.preventDefault();
+        submitHoldReview();
+      }
+    });
+    $('hold-voice-backdrop')?.addEventListener('click', () => {
+      if (!aiState.isHolding) closeHoldVoiceSheet();
+    });
 
     $('ai-close-panel-btn')?.addEventListener('click', closeChatSheet);
     $('ai-text-input')?.addEventListener('input', updateInputSendVisibility);

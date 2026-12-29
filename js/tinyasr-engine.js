@@ -14,7 +14,9 @@
   const FA_MODEL_URL = `${TINYASR_BASE}/models/fa.tzf.gz`;
   const FA_MODEL_BYTES_ESTIMATE = 35815700; // ~34.1 MiB
 
-  const OFFICIAL_PRODUCTS_HINT = 'کلکتور، بالاتنه، مغزی، دنباله، تبدیل، درپوش کلکتور، عدد، فاکتور، تومان';
+  const OFFICIAL_PRODUCTS_HINT = 'کلکتور، بالاتنه، مغزی، دنباله، تبدیل، درپوش کلکتور، عدد، حفره، اینچ، درصد، تخفیف، فاکتور، تومان';
+  const TAIL_FLUSH_MS = 700;
+  const TINYASR_SILENCE_SAMPLES = 5120; // 320ms @ 16kHz trailing silence for clean final-word decode
 
   let worker = null;
   let workerReady = false;
@@ -297,7 +299,8 @@
     customers = [],
     onPartial = null,
     onLevels = null,
-    onModeChange = null
+    onModeChange = null,
+    onStatus = null
   } = {}) {
     if (activeSession) {
       await stopHoldSession({ cancel: true });
@@ -322,10 +325,27 @@
     let committedWords = [];
     let partialOpen = [];
     let partialTail = [];
+    let workerSessionStarted = false;
+    let preStartPcmQueue = [];
+
+    let accumulatedWebSpeech = '';
     let webSpeechFinal = '';
     let webSpeechInterim = '';
+    let isStopping = false;
+    let isCancelled = false;
     let currentText = '';
     let engineMode = 'webspeech';
+    const sessionErrors = [];
+
+    function mergeTextSegments(a, b) {
+      const left = String(a || '').trim();
+      const right = String(b || '').trim();
+      if (!left) return right;
+      if (!right) return left;
+      if (right.startsWith(left)) return right;
+      if (left.endsWith(right)) return left;
+      return `${left} ${right}`.replace(/\s+/g, ' ').trim();
+    }
 
     // Check if TinyASR 34MB offline model is already cached -> boot immediately
     const cached = await isModelCached();
@@ -334,6 +354,8 @@
         await ensureWorkerLoaded();
         engineMode = 'tinyasr';
       } catch (e) {
+        sessionErrors.push(`TinyASR init fallback: ${e?.message || e}`);
+        console.warn('[AbanVoice] TinyASR init fallback:', e);
         engineMode = 'webspeech';
       }
     }
@@ -381,15 +403,20 @@
       committedWords = [];
       partialOpen = [];
       partialTail = [];
+      workerSessionStarted = false;
+      preStartPcmQueue = [];
 
       const updateTinyText = (events = []) => {
         for (const ev of events) {
-          if (ev.type === 'commit' && Array.isArray(ev.words)) {
+          if (ev.type === 'commit' && Array.isArray(ev.words) && ev.words.length > 0) {
             committedWords.push(...ev.words);
             partialOpen = [];
             partialTail = [];
           } else if (ev.type === 'replace' && Array.isArray(ev.words)) {
-            committedWords = [...ev.words];
+            // Protect against empty replace wiping already-committed start of sentence
+            if (ev.words.length > 0 || committedWords.length === 0) {
+              committedWords = [...ev.words];
+            }
             partialOpen = [];
             partialTail = [];
           } else if (ev.type === 'partial') {
@@ -397,13 +424,28 @@
             partialTail = Array.isArray(ev.tail) ? ev.tail : [];
           }
         }
-        currentText = buildWordsText([...committedWords, ...partialOpen, ...partialTail]);
-        if (onPartial) onPartial(currentText, 'tinyasr');
+        const nextText = buildWordsText([...committedWords, ...partialOpen, ...partialTail]);
+        if (nextText) {
+          currentText = nextText;
+          if (onPartial) onPartial(currentText, 'tinyasr');
+        }
       };
 
       worker.onmessage = (ev) => {
-        if (ev.data?.type === 'events') {
+        if (ev.data?.type === 'started') {
+          workerSessionStarted = true;
+          // Flush any early PCM chunks buffered before worker was ready (prevents first-word loss!)
+          while (preStartPcmQueue.length > 0) {
+            const chunk = preStartPcmQueue.shift();
+            if (chunk && chunk.length) {
+              worker.postMessage({ type: 'audio', pcm: chunk }, [chunk.buffer]);
+            }
+          }
+        } else if (ev.data?.type === 'events') {
           updateTinyText(ev.data.events || []);
+        } else if (ev.data?.type === 'error') {
+          sessionErrors.push(`TinyASR worker: ${ev.data.message}`);
+          console.warn('[AbanVoice] TinyASR worker error:', ev.data.message);
         }
       };
 
@@ -419,37 +461,90 @@
         if (!activeSession || activeSession.engineMode !== 'tinyasr') return;
         const input = e.inputBuffer.getChannelData(0);
         const pcm16k = downsampleTo16k(input, inRate);
+        if (!workerSessionStarted) {
+          // Keep up to ~2s of pre-start audio buffered so initial words are never clipped
+          if (preStartPcmQueue.length < 32) {
+            preStartPcmQueue.push(pcm16k);
+          }
+          return;
+        }
         worker.postMessage({ type: 'audio', pcm: pcm16k }, [pcm16k.buffer]);
       };
       source.connect(processor);
       processor.connect(audioCtx.destination);
     } else {
-      // Transparent Fallback: Web Speech API (fa-IR) + optional MediaRecorder backup for Groq Whisper
+      // Transparent Fallback: Web Speech API (fa-IR) with continuous accumulation across pauses
       const SR = globalScope.SpeechRecognition || globalScope.webkitSpeechRecognition;
       if (SR) {
-        try {
-          speechRec = new SR();
-          speechRec.lang = 'fa-IR';
-          speechRec.continuous = true;
-          speechRec.interimResults = true;
-          speechRec.onresult = (event) => {
-            let fin = '';
-            let inter = '';
-            for (let i = 0; i < event.results.length; i += 1) {
-              const seg = event.results[i][0]?.transcript || '';
-              if (event.results[i].isFinal) fin += ' ' + seg;
-              else inter += ' ' + seg;
-            }
-            webSpeechFinal = fin.trim();
-            webSpeechInterim = inter.trim();
-            currentText = `${webSpeechFinal} ${webSpeechInterim}`.replace(/\s+/g, ' ').trim();
-            if (onPartial) onPartial(currentText, 'webspeech');
-          };
-          speechRec.onerror = () => {};
-          speechRec.start();
-        } catch (e) {
-          speechRec = null;
-        }
+        const bootWebSpeech = () => {
+          try {
+            const rec = new SR();
+            rec.lang = 'fa-IR';
+            rec.continuous = true;
+            rec.interimResults = true;
+            rec.maxAlternatives = 1;
+
+            rec.onresult = (event) => {
+              let fin = '';
+              let inter = '';
+              for (let i = 0; i < event.results.length; i += 1) {
+                const seg = event.results[i][0]?.transcript || '';
+                if (event.results[i].isFinal) fin += ' ' + seg;
+                else inter += ' ' + seg;
+              }
+              webSpeechFinal = fin.trim();
+              webSpeechInterim = inter.trim();
+              const combined = mergeTextSegments(
+                accumulatedWebSpeech,
+                mergeTextSegments(webSpeechFinal, webSpeechInterim)
+              );
+              if (combined) {
+                currentText = combined;
+                if (onPartial) onPartial(currentText, 'webspeech');
+              }
+            };
+
+            rec.onerror = (ev) => {
+              const code = ev?.error || 'unknown';
+              if (code !== 'no-speech' && code !== 'aborted') {
+                sessionErrors.push(`WebSpeech error: ${code}`);
+                console.warn('[AbanVoice] WebSpeech error:', code);
+              }
+            };
+
+            rec.onend = () => {
+              // Preserve everything heard before this end event
+              const snap = mergeTextSegments(webSpeechFinal, webSpeechInterim);
+              if (snap) {
+                accumulatedWebSpeech = mergeTextSegments(accumulatedWebSpeech, snap);
+                webSpeechFinal = '';
+                webSpeechInterim = '';
+                currentText = accumulatedWebSpeech;
+                if (onPartial) onPartial(currentText, 'webspeech');
+              }
+              // Auto-restart if user is still holding the button (prevents 0.5s pause from ending capture!)
+              if (!isStopping && !isCancelled && activeSession) {
+                try {
+                  rec.start();
+                } catch (e) {
+                  setTimeout(() => {
+                    if (!isStopping && !isCancelled && activeSession) {
+                      try { rec.start(); } catch (err) {}
+                    }
+                  }, 120);
+                }
+              }
+            };
+
+            speechRec = rec;
+            rec.start();
+          } catch (e) {
+            sessionErrors.push(`WebSpeech start failed: ${e?.message || e}`);
+            console.warn('[AbanVoice] WebSpeech start failed:', e);
+            speechRec = null;
+          }
+        };
+        bootWebSpeech();
       }
 
       if (stream && typeof MediaRecorder !== 'undefined') {
@@ -458,7 +553,7 @@
           mediaRecorder.ondataavailable = (ev) => {
             if (ev.data && ev.data.size > 0) recordedBlobs.push(ev.data);
           };
-          mediaRecorder.start(400);
+          mediaRecorder.start(250);
         } catch (e) {
           mediaRecorder = null;
         }
@@ -473,16 +568,37 @@
       processor,
       source,
       rafId,
-      speechRec,
+      getSpeechRec: () => speechRec,
       mediaRecorder,
       recordedBlobs,
-      getCurrentText: () => currentText,
+      sessionErrors,
+      onStatus,
+      markStopping: (cancelFlag) => {
+        isStopping = true;
+        isCancelled = Boolean(cancelFlag);
+      },
+      getCurrentText: () => {
+        if (engineMode === 'tinyasr') {
+          const fromWords = buildWordsText([...committedWords, ...partialOpen, ...partialTail]);
+          return fromWords || currentText;
+        }
+        const live = mergeTextSegments(webSpeechFinal, webSpeechInterim);
+        return mergeTextSegments(accumulatedWebSpeech, live) || currentText;
+      },
       updateTinyFromEvents: (events) => {
         for (const ev of events || []) {
-          if (ev.type === 'commit' && Array.isArray(ev.words)) committedWords.push(...ev.words);
-          else if (ev.type === 'replace' && Array.isArray(ev.words)) committedWords = [...ev.words];
+          if (ev.type === 'commit' && Array.isArray(ev.words) && ev.words.length > 0) {
+            committedWords.push(...ev.words);
+            partialOpen = [];
+            partialTail = [];
+          } else if (ev.type === 'replace' && Array.isArray(ev.words) && ev.words.length > 0) {
+            committedWords = [...ev.words];
+            partialOpen = [];
+            partialTail = [];
+          }
         }
-        currentText = buildWordsText(committedWords) || currentText;
+        const nextText = buildWordsText([...committedWords, ...partialOpen, ...partialTail]);
+        if (nextText) currentText = nextText;
       }
     };
 
@@ -491,8 +607,18 @@
 
   async function stopHoldSession({ cancel = false } = {}) {
     const sess = activeSession;
+    if (!sess) return { cancelled: true, text: '', mode: 'none', errors: [] };
+
+    // TAIL FLUSH (700ms): keep capturing trailing words after thumb release before cutting audio!
+    if (!cancel) {
+      if (typeof sess.onStatus === 'function') {
+        try { sess.onStatus('flushing'); } catch (e) {}
+      }
+      await new Promise((resolve) => setTimeout(resolve, TAIL_FLUSH_MS));
+    }
+
+    sess.markStopping(cancel);
     activeSession = null;
-    if (!sess) return { cancelled: true, text: '', mode: 'none' };
 
     if (sess.rafId) cancelAnimationFrame(sess.rafId);
     if (sess.processor) {
@@ -503,15 +629,23 @@
       try { sess.source.disconnect(); } catch (e) {}
     }
 
-    if (sess.speechRec) {
+    const speechRec = typeof sess.getSpeechRec === 'function' ? sess.getSpeechRec() : null;
+    if (speechRec) {
       await new Promise((resolve) => {
         let done = false;
         const finish = () => { if (!done) { done = true; resolve(); } };
-        const timer = setTimeout(finish, 320);
-        sess.speechRec.onend = () => { clearTimeout(timer); finish(); };
+        const timer = setTimeout(finish, cancel ? 150 : 900);
+        const prevOnEnd = speechRec.onend;
+        speechRec.onend = () => {
+          if (typeof prevOnEnd === 'function') {
+            try { prevOnEnd(); } catch (e) {}
+          }
+          clearTimeout(timer);
+          finish();
+        };
         try {
-          if (cancel) sess.speechRec.abort();
-          else sess.speechRec.stop();
+          if (cancel) speechRec.abort();
+          else speechRec.stop();
         } catch (e) {
           clearTimeout(timer);
           finish();
@@ -522,7 +656,7 @@
     let audioBlob = null;
     if (sess.mediaRecorder && sess.mediaRecorder.state !== 'inactive') {
       await new Promise((resolve) => {
-        const timer = setTimeout(resolve, 300);
+        const timer = setTimeout(resolve, 400);
         sess.mediaRecorder.onstop = () => { clearTimeout(timer); resolve(); };
         try { sess.mediaRecorder.stop(); } catch (e) { clearTimeout(timer); resolve(); }
       });
@@ -539,12 +673,21 @@
     }
 
     if (sess.engineMode === 'tinyasr' && worker) {
+      // Push 320ms trailing silence before tinyasr_session_finish so final word is cleanly flushed
+      if (!cancel) {
+        try {
+          const tailSilence = new Float32Array(TINYASR_SILENCE_SAMPLES);
+          worker.postMessage({ type: 'audio', pcm: tailSilence }, [tailSilence.buffer]);
+        } catch (e) {}
+      }
       const reqId = Date.now();
       await new Promise((resolve) => {
-        const timer = setTimeout(resolve, 800);
+        const timer = setTimeout(resolve, 1400);
         const prevHandler = worker.onmessage;
         worker.onmessage = (ev) => {
-          if (ev.data?.type === 'finished' && ev.data.reqId === reqId) {
+          if (ev.data?.type === 'events' && !cancel) {
+            sess.updateTinyFromEvents(ev.data.events || []);
+          } else if (ev.data?.type === 'finished' && ev.data.reqId === reqId) {
             clearTimeout(timer);
             if (!cancel && Array.isArray(ev.data.events)) {
               sess.updateTinyFromEvents(ev.data.events);
@@ -558,25 +701,28 @@
     }
 
     if (cancel) {
-      return { cancelled: true, text: '', mode: sess.engineMode };
+      return { cancelled: true, text: '', mode: sess.engineMode, errors: sess.sessionErrors || [] };
     }
 
     let finalText = String(sess.getCurrentText() || '').trim();
 
-    // Secondary fallback: if browser lacked SpeechRecognition (e.g. Firefox/iOS WebView) and Groq key is saved
+    // Secondary fallback: if browser lacked SpeechRecognition and Groq key is saved
     if (!finalText && audioBlob && audioBlob.size > 500 && globalScope.AbanAPI && globalScope.AbanAPI.getGroqApiKey && globalScope.AbanAPI.getGroqApiKey()) {
       try {
         finalText = await globalScope.AbanAPI.transcribeAudioWithGroq(audioBlob, 'hold-voice.webm', {
           customers: sess.customers || [],
           items: []
         });
-      } catch (e) {}
+      } catch (e) {
+        sess.sessionErrors.push(`Groq fallback error: ${e?.message || e}`);
+      }
     }
 
     return {
       cancelled: false,
       text: finalText,
-      mode: sess.engineMode
+      mode: sess.engineMode,
+      errors: sess.sessionErrors || []
     };
   }
 

@@ -973,6 +973,36 @@
         }
       }
 
+      // Look AFTER item for optional per-item percentage discount:
+      // e.g. "با 15 درصد تخفیف", "15% تخفیف", "15 درصد تخفیف", "تخفیف 10 درصد"
+      let discountPercent = 0;
+      const maxDiscScan = Math.min(tokens.length, afterIdx + 5);
+      for (let dIdx = afterIdx; dIdx < maxDiscScan; dIdx += 1) {
+        if (consumed[dIdx]) continue;
+        // Stop scanning if we hit a conjunction + another number/product
+        if (tokens[dIdx] === 'و') break;
+        const tok = tokens[dIdx];
+        const pctInline = tok.match(/^(\d+(?:\.\d+)?)[%٪]$/);
+        if (pctInline) {
+          const val = Math.min(100, Math.max(0, Number(pctInline[1]) || 0));
+          discountPercent = val;
+          consumed[dIdx] = true;
+          if (dIdx > afterIdx && tokens[dIdx - 1] === 'با' && !consumed[dIdx - 1]) consumed[dIdx - 1] = true;
+          if (dIdx + 1 < tokens.length && tokens[dIdx + 1] === 'تخفیف' && !consumed[dIdx + 1]) consumed[dIdx + 1] = true;
+          break;
+        }
+        if (/^\d+(?:\.\d+)?$/.test(tok) && dIdx + 1 < tokens.length && /^(درصد|[%٪])$/.test(tokens[dIdx + 1]) && !consumed[dIdx + 1]) {
+          const val = Math.min(100, Math.max(0, Number(tok) || 0));
+          discountPercent = val;
+          consumed[dIdx] = true;
+          consumed[dIdx + 1] = true;
+          if (dIdx > afterIdx && tokens[dIdx - 1] === 'با' && !consumed[dIdx - 1]) consumed[dIdx - 1] = true;
+          if (dIdx > afterIdx && tokens[dIdx - 1] === 'تخفیف' && !consumed[dIdx - 1]) consumed[dIdx - 1] = true;
+          if (dIdx + 2 < tokens.length && tokens[dIdx + 2] === 'تخفیف' && !consumed[dIdx + 2]) consumed[dIdx + 2] = true;
+          break;
+        }
+      }
+
       // Resolve against real catalog
       const catalogMatch = matchCatalogItem(matchedTerm.canonical, catalogItems);
       const liveItem = catalogMatch.best || matchedTerm.catalogItem || null;
@@ -984,6 +1014,7 @@
         variantLabel,
         variantPrice,
         holeCount,
+        discountPercent,
         unitPriceOverride,
         tokenStart: qtyStart
       });
@@ -1177,7 +1208,11 @@
           ? globalScope.AbanData.formatItemDisplayName(officialName, variantLabel, holeCount)
           : (variantLabel ? `${officialName} ${variantLabel}` : officialName);
 
-      const lineTotal = qty > 0 && unitPrice > 0 ? qty * unitPrice : 0;
+      const grossTotal = qty > 0 && unitPrice > 0 ? qty * unitPrice : 0;
+      const rawDiscPct = Number(rl.discountPercent ?? rl.discount_percent ?? 0) || 0;
+      const discountPercent = Math.min(100, Math.max(0, rawDiscPct));
+      const discountAmount = discountPercent > 0 ? Math.round((grossTotal * discountPercent) / 100) : 0;
+      const lineTotal = Math.max(0, grossTotal - discountAmount);
 
       computedItems.push({
         code: liveItem['کد کالا'] || '',
@@ -1195,6 +1230,9 @@
         unitPrice,
         catalogPrice: baseUnitPrice,
         priceOverridden: overridePrice > 0 && overridePrice !== baseUnitPrice,
+        grossTotal,
+        discountPercent,
+        discountAmount,
         lineTotal,
         rowTotal: lineTotal,
         rawItem: liveItem
@@ -1206,8 +1244,11 @@
     }
 
     // 3. Deterministic totals (NO LLM math!)
+    const subtotalBeforeDiscount = computedItems.reduce((sum, l) => sum + (l.grossTotal || l.lineTotal), 0);
+    const itemsDiscountTotal = computedItems.reduce((sum, l) => sum + (l.discountAmount || 0), 0);
     const subtotal = computedItems.reduce((sum, l) => sum + l.lineTotal, 0);
     const cleanDiscount = Math.max(0, parseAmount(discount));
+    const totalDiscount = itemsDiscountTotal + cleanDiscount;
     const cleanShipping = Math.max(0, parseAmount(shipping));
     const total = Math.max(0, subtotal - cleanDiscount + cleanShipping);
     const prevBalance = resolvedCustomer ? resolvedCustomer.currentDebt : 0;
@@ -1271,7 +1312,9 @@
       customer: resolvedCustomer,
       items: computedItems,
       subtotal,
-      discount: cleanDiscount,
+      subtotalBeforeDiscount,
+      discount: totalDiscount,
+      itemsDiscountTotal,
       shipping: cleanShipping,
       total,
       prevBalance,

@@ -16,7 +16,7 @@
     href="https://fonts.googleapis.com/css2?family=Vazirmatn:wght@400;500;600;700;800&display=swap"
     rel="stylesheet"
   />
-  <link rel="stylesheet" href="styles.css?v=17.3" />
+  <link rel="stylesheet" href="styles.css?v=17.4" />
 </head>
 <body data-section="dashboard">
   <!-- =====================================================================
@@ -304,6 +304,15 @@
           <line x1="19" y1="12" x2="5" y2="12"></line>
           <polyline points="12 19 5 12 12 5"></polyline>
         </svg>
+      </div>
+
+      <div id="hold-review-box" class="hold-review-box hidden">
+        <label class="field-label" for="hold-review-input" style="margin-bottom:4px;">متن شنیده‌شده (در صورت نیاز عدد یا کلمه را اصلاح کنید):</label>
+        <textarea id="hold-review-input" class="hold-review-textarea" rows="2" placeholder="متن دستور..."></textarea>
+        <div class="hold-review-actions">
+          <button type="button" class="outline-btn" id="btn-hold-review-cancel">لغو</button>
+          <button type="button" class="primary-teal-btn" id="btn-hold-review-send" style="flex:1;">ارسال به عمو حسابدار</button>
+        </div>
       </div>
     </div>
 
@@ -745,7 +754,10 @@
       <div class="bottom-sheet-footer">
         <div class="vps-summary-row">
           <span id="vps-summary-label">جمع ردیف:</span>
-          <strong id="vps-summary-total">۰ تومان</strong>
+          <div class="vps-summary-values">
+            <span id="vps-summary-before" class="vps-strike-price hidden"></span>
+            <strong id="vps-summary-total">۰ تومان</strong>
+          </div>
         </div>
         <button type="button" class="vps-confirm-btn" id="btn-vps-add-to-invoice">
           افزودن به فاکتور
@@ -760,14 +772,14 @@
   <!-- Dedicated Print Mount for @media print -->
   <div id="dedicated-print-mount"></div>
 
-  <script src="js/data.js?v=17.3"></script>
-  <script src="js/api.js?v=17.3"></script>
-  <script src="js/invoice-middleware.js?v=17.3"></script>
-  <script src="js/brain.js?v=17.3"></script>
-  <script src="js/pdf-tools.js?v=17.3"></script>
-  <script src="js/tinyasr-engine.js?v=17.3"></script>
-  <script src="js/app.js?v=17.3"></script>
-  <script src="js/ai-assistant.js?v=17.3"></script>
+  <script src="js/data.js?v=17.4"></script>
+  <script src="js/api.js?v=17.4"></script>
+  <script src="js/invoice-middleware.js?v=17.4"></script>
+  <script src="js/brain.js?v=17.4"></script>
+  <script src="js/pdf-tools.js?v=17.4"></script>
+  <script src="js/tinyasr-engine.js?v=17.4"></script>
+  <script src="js/app.js?v=17.4"></script>
+  <script src="js/ai-assistant.js?v=17.4"></script>
   <script>
     if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
       window.addEventListener('load', () => {

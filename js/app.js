@@ -28,7 +28,9 @@
       productName: '',
       variantId: '',
       holeCount: 10,
-      qty: 1
+      qty: 1,
+      rateOverride: 0,
+      discountPercent: 0
     },
     openCatalogVariantProduct: '',
     openCatalogAddFormProduct: '',
@@ -487,11 +489,41 @@
     });
   }
 
-  function addLineToInvoice({ itemCode, baseName, variantLabel = '', holeCount = 0, ratePerHole = 0, unitPrice, qty = 1 }) {
+  function computeLineFinancials(ln) {
+    const qty = Math.max(1, Number(ln.qty) || 1);
+    const unitPrice = Math.max(0, AbanData.parseAmount(ln.unitPrice));
+    const grossTotal = qty * unitPrice;
+    const discountPercent = Math.min(100, Math.max(0, Number(ln.discountPercent) || 0));
+    const discountAmount = discountPercent > 0 ? Math.round((grossTotal * discountPercent) / 100) : 0;
+    const lineTotal = Math.max(0, grossTotal - discountAmount);
+    return { qty, unitPrice, grossTotal, discountPercent, discountAmount, lineTotal };
+  }
+
+  function parseDecimalPercent(raw) {
+    const cleaned = AbanData.toEnglishDigits(String(raw ?? ''))
+      .replace(/[٫،]/g, '.')
+      .replace(/[^0-9.]/g, '');
+    const num = parseFloat(cleaned);
+    if (!Number.isFinite(num) || num < 0) return 0;
+    return Math.min(100, num);
+  }
+
+  function addLineToInvoice({
+    itemCode,
+    baseName,
+    variantLabel = '',
+    holeCount = 0,
+    ratePerHole = 0,
+    unitPrice,
+    qty = 1,
+    discountPercent = 0
+  }) {
     const addQty = Math.max(1, Number(qty) || 1);
+    const discPct = Math.min(100, Math.max(0, Number(discountPercent) || 0));
+    const cleanUnit = Math.max(0, AbanData.parseAmount(unitPrice));
     const displayName = AbanData.formatItemDisplayName(baseName, variantLabel, holeCount);
     const existing = state.invoice.lines.find(
-      (l) => l.itemName === displayName && l.unitPrice === unitPrice
+      (l) => l.itemName === displayName && l.unitPrice === cleanUnit && (Number(l.discountPercent) || 0) === discPct
     );
     if (existing) {
       existing.qty += addQty;
@@ -504,8 +536,9 @@
         holeCount: Number(holeCount) || 0,
         ratePerHole: Number(ratePerHole) || 0,
         unit: 'عدد',
-        unitPrice: AbanData.parseAmount(unitPrice),
-        customPrice: Boolean(variantLabel || holeCount > 0),
+        unitPrice: cleanUnit,
+        discountPercent: discPct,
+        customPrice: true,
         qty: addQty
       });
     }
@@ -515,47 +548,86 @@
     const item = state.items.find((i) => i['کد کالا'] === productCode);
     if (!item) return;
     const name = item['نام کالا / خدمات'];
+    const basePrice = AbanData.parseAmount(item['قیمت واحد (تومان)']);
     const variants = AbanData.getVariantsForProduct(name);
+    const firstVar = variants[0] || null;
 
     state.vps.productCode = productCode;
     state.vps.productName = name;
-    state.vps.variantId = variants[0]?.id || 'base';
+    state.vps.variantId = firstVar?.id || 'base';
     state.vps.holeCount = 10;
     state.vps.qty = 1;
+    state.vps.rateOverride = firstVar ? AbanData.parseAmount(firstVar.price) : basePrice;
+    state.vps.discountPercent = 0;
 
     renderVariantPickerSheet();
     openModal('variant-picker-sheet');
   }
 
-  function renderVariantPickerSheet() {
+  function computeVpsMath() {
     const item = state.items.find((i) => i['کد کالا'] === state.vps.productCode);
-    if (!item) return;
-    const name = item['نام کالا / خدمات'];
-    const basePrice = AbanData.parseAmount(item['قیمت واحد (تومان)']);
-    const variants = AbanData.getVariantsForProduct(name);
+    const name = item ? item['نام کالا / خدمات'] : state.vps.productName;
     const isCollector = AbanData.isCollectorProduct(name);
-
-    const activeVar =
-      variants.find((v) => v.id === state.vps.variantId) ||
-      variants[0] ||
-      { id: 'base', label: '', price: basePrice };
-    if (activeVar && state.vps.variantId !== activeVar.id) {
-      state.vps.variantId = activeVar.id;
-    }
-
-    const holes = Math.max(1, Number(state.vps.holeCount) || 10);
+    const holes = isCollector ? Math.max(1, Number(state.vps.holeCount) || 10) : 0;
     const qty = Math.max(1, Number(state.vps.qty) || 1);
-    const selectedRate = AbanData.parseAmount(activeVar.price) || basePrice;
-    const unitPrice = isCollector ? selectedRate * holes : selectedRate;
-    const rowTotal = unitPrice * qty;
+    const rate = Math.max(0, AbanData.parseAmount(state.vps.rateOverride));
+    const unitPrice = isCollector ? rate * holes : rate;
+    const grossTotal = unitPrice * qty;
+    const discountPercent = Math.min(100, Math.max(0, Number(state.vps.discountPercent) || 0));
+    const discountAmount = discountPercent > 0 ? Math.round((grossTotal * discountPercent) / 100) : 0;
+    const finalTotal = Math.max(0, grossTotal - discountAmount);
+    return { item, name, isCollector, holes, qty, rate, unitPrice, grossTotal, discountPercent, discountAmount, finalTotal };
+  }
 
-    if ($('vps-product-title')) $('vps-product-title').textContent = name;
+  function syncVpsLiveDisplays() {
+    const m = computeVpsMath();
+    if ($('vps-live-unit-val')) {
+      $('vps-live-unit-val').textContent = `قیمت هر عدد کلکتور: ${AbanData.formatToman(m.unitPrice)}`;
+    }
+    if ($('vps-holes-rate-sub')) {
+      $('vps-holes-rate-sub').textContent = `نرخ هر حفره: ${AbanData.formatToman(m.rate)}`;
+    }
+    if ($('vps-qty-unit-sub')) {
+      $('vps-qty-unit-sub').textContent = `قیمت واحد: ${AbanData.formatToman(m.unitPrice)}`;
+    }
+    if ($('vps-discount-amount-hint')) {
+      $('vps-discount-amount-hint').textContent = m.discountAmount > 0
+        ? `مبلغ تخفیف: ${AbanData.formatToman(m.discountAmount)}`
+        : 'بدون تخفیف (۰ تومان)';
+    }
     if ($('vps-summary-label')) {
-      $('vps-summary-label').textContent = `جمع ردیف (${AbanData.toPersianDigits(qty)} عدد):`;
+      $('vps-summary-label').textContent = `جمع ردیف (${AbanData.toPersianDigits(m.qty)} عدد):`;
+    }
+    const beforeEl = $('vps-summary-before');
+    if (beforeEl) {
+      if (m.discountAmount > 0) {
+        beforeEl.textContent = AbanData.formatNumber(m.grossTotal);
+        beforeEl.classList.remove('hidden');
+      } else {
+        beforeEl.classList.add('hidden');
+      }
     }
     if ($('vps-summary-total')) {
-      $('vps-summary-total').textContent = AbanData.formatToman(rowTotal);
+      $('vps-summary-total').textContent = AbanData.formatToman(m.finalTotal);
     }
+    // Sync active state of discount quick-preset pills
+    document.querySelectorAll('[data-vps-disc-preset]').forEach((btn) => {
+      const p = Number(btn.getAttribute('data-vps-disc-preset'));
+      btn.classList.toggle('active', m.discountPercent === p);
+    });
+    document.querySelectorAll('[data-vps-hole-preset]').forEach((btn) => {
+      const p = Number(btn.getAttribute('data-vps-hole-preset'));
+      btn.classList.toggle('active', m.holes === p);
+    });
+  }
+
+  function renderVariantPickerSheet() {
+    const m = computeVpsMath();
+    if (!m.item) return;
+    const variants = AbanData.getVariantsForProduct(m.name);
+    const activeVar = variants.find((v) => v.id === state.vps.variantId) || variants[0] || { id: 'base', label: '', price: m.rate };
+
+    if ($('vps-product-title')) $('vps-product-title').textContent = m.name;
 
     const body = $('vps-body');
     if (!body) return;
@@ -566,24 +638,27 @@
             (v) => `
           <button type="button" class="vps-size-card ${v.id === activeVar.id ? 'selected' : ''}" data-vps-var="${escapeHtml(v.id)}">
             <strong>${escapeHtml(v.label)}</strong>
-            <span>${AbanData.formatToman(v.price)}${isCollector ? ' / هر حفره' : ''}</span>
+            <span>${AbanData.formatToman(v.price)}${m.isCollector ? ' / هر حفره' : ''}</span>
           </button>`
           )
           .join('')
-      : `<div class="catalog-variants-hint">زیرمجموعه‌ای ثبت نشده؛ از نرخ پایه استفاده می‌شود.</div>`;
+      : `<div class="catalog-variants-hint">زیرمجموعه‌ای ثبت نشده؛ از نرخ قابل ویرایش زیر استفاده می‌شود.</div>`;
 
-    const collectorHolesHtml = isCollector
+    const collectorHolesHtml = m.isCollector
       ? `
         <div>
           <span class="vps-section-label">تعداد حفره کلکتور</span>
           <div class="vps-stepper-row">
             <div class="vps-stepper-label">
               <strong>تعداد حفره</strong>
-              <span>نرخ هر حفره: ${AbanData.formatToman(selectedRate)}</span>
+              <span id="vps-holes-rate-sub">نرخ هر حفره: ${AbanData.formatToman(m.rate)}</span>
             </div>
             <div class="qty-stepper">
               <button type="button" class="qty-stepper-btn" id="vps-hole-inc" aria-label="افزایش حفره">+</button>
-              <span class="qty-stepper-val">${AbanData.toPersianDigits(holes)} حفره</span>
+              <div class="qty-stepper-input-wrap">
+                <input type="text" inputmode="numeric" id="vps-hole-input" class="qty-stepper-input" value="${m.holes}" aria-label="تعداد حفره" />
+                <span class="qty-stepper-unit">حفره</span>
+              </div>
               <button type="button" class="qty-stepper-btn" id="vps-hole-dec" aria-label="کاهش حفره">−</button>
             </div>
           </div>
@@ -591,20 +666,33 @@
             ${[2, 4, 6, 8, 10, 12]
               .map(
                 (p) => `
-              <button type="button" class="hole-preset-btn ${p === holes ? 'active' : ''}" data-vps-hole-preset="${p}">
+              <button type="button" class="hole-preset-btn ${p === m.holes ? 'active' : ''}" data-vps-hole-preset="${p}">
                 ${AbanData.toPersianDigits(p)} حفره
               </button>`
               )
               .join('')}
           </div>
         </div>
-
-        <div class="vps-live-unit-box">
-          <span>قیمت هر عدد کلکتور (${AbanData.toPersianDigits(holes)} × ${AbanData.formatNumber(selectedRate)}):</span>
-          <strong>${AbanData.formatToman(unitPrice)}</strong>
-        </div>
       `
       : '';
+
+    const rateCardHtml = `
+      <div class="vps-rate-card">
+        <span class="vps-section-label" style="margin-bottom:0;">
+          ${m.isCollector ? 'نرخ هر حفره (قابل ویرایش)' : 'قیمت واحد (قابل ویرایش)'}
+        </span>
+        <div class="vps-rate-row">
+          <div class="vps-rate-input-wrap">
+            <input type="text" inputmode="numeric" id="vps-rate-input" class="vps-rate-input" value="${m.rate}" aria-label="ویرایش نرخ" />
+            <span class="vps-rate-suffix">تومان</span>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="color:var(--text-muted);flex-shrink:0;">
+              <path d="M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z"></path>
+            </svg>
+          </div>
+          ${m.isCollector ? `<span class="vps-rate-live-unit" id="vps-live-unit-val">قیمت هر عدد کلکتور: ${AbanData.formatToman(m.unitPrice)}</span>` : ''}
+        </div>
+      </div>
+    `;
 
     body.innerHTML = `
       <div>
@@ -616,52 +704,139 @@
 
       ${collectorHolesHtml}
 
+      ${rateCardHtml}
+
       <div>
         <span class="vps-section-label">تعداد (واحد: عدد)</span>
         <div class="vps-stepper-row">
           <div class="vps-stepper-label">
             <strong>تعداد سفارش</strong>
-            <span>قیمت واحد: ${AbanData.formatToman(unitPrice)}</span>
+            <span id="vps-qty-unit-sub">قیمت واحد: ${AbanData.formatToman(m.unitPrice)}</span>
           </div>
           <div class="qty-stepper">
             <button type="button" class="qty-stepper-btn" id="vps-qty-inc" aria-label="افزایش تعداد">+</button>
-            <span class="qty-stepper-val">${AbanData.toPersianDigits(qty)} عدد</span>
+            <div class="qty-stepper-input-wrap">
+              <input type="text" inputmode="numeric" id="vps-qty-input" class="qty-stepper-input" value="${m.qty}" aria-label="تعداد سفارش" />
+              <span class="qty-stepper-unit">عدد</span>
+            </div>
             <button type="button" class="qty-stepper-btn" id="vps-qty-dec" aria-label="کاهش تعداد">−</button>
           </div>
         </div>
       </div>
+
+      <div class="vps-discount-card">
+        <span class="vps-section-label" style="margin-bottom:0;">درصد تخفیف (اختصاصی این کالا)</span>
+        <div class="vps-discount-row">
+          <div class="vps-discount-presets">
+            ${[5, 10, 15]
+              .map(
+                (p) => `
+              <button type="button" class="vps-disc-pill ${m.discountPercent === p ? 'active' : ''}" data-vps-disc-preset="${p}">
+                ${AbanData.toPersianDigits(p)}٪
+              </button>`
+              )
+              .join('')}
+          </div>
+          <div class="vps-discount-input-wrap">
+            <input type="text" inputmode="decimal" id="vps-disc-input" class="vps-discount-input" value="${m.discountPercent || 0}" aria-label="درصد تخفیف" />
+            <span class="vps-rate-suffix">٪</span>
+          </div>
+        </div>
+        <div class="vps-discount-amount-hint" id="vps-discount-amount-hint">
+          ${m.discountAmount > 0 ? `مبلغ تخفیف: ${AbanData.formatToman(m.discountAmount)}` : 'بدون تخفیف (۰ تومان)'}
+        </div>
+      </div>
     `;
 
+    syncVpsLiveDisplays();
+
+    // Size selection updates rateOverride to that variant's rate
     body.querySelectorAll('[data-vps-var]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        state.vps.variantId = btn.getAttribute('data-vps-var') || '';
+        const vid = btn.getAttribute('data-vps-var') || '';
+        state.vps.variantId = vid;
+        const picked = variants.find((v) => v.id === vid);
+        if (picked) state.vps.rateOverride = AbanData.parseAmount(picked.price);
         renderVariantPickerSheet();
       });
     });
 
+    // Hole presets & +/- & direct typing
     body.querySelectorAll('[data-vps-hole-preset]').forEach((btn) => {
       btn.addEventListener('click', () => {
         state.vps.holeCount = Math.max(1, Number(btn.getAttribute('data-vps-hole-preset')) || 10);
-        renderVariantPickerSheet();
+        if ($('vps-hole-input')) $('vps-hole-input').value = String(state.vps.holeCount);
+        syncVpsLiveDisplays();
       });
     });
-
     $('vps-hole-inc')?.addEventListener('click', () => {
       state.vps.holeCount = Math.min(50, (Number(state.vps.holeCount) || 10) + 1);
-      renderVariantPickerSheet();
+      if ($('vps-hole-input')) $('vps-hole-input').value = String(state.vps.holeCount);
+      syncVpsLiveDisplays();
     });
     $('vps-hole-dec')?.addEventListener('click', () => {
       state.vps.holeCount = Math.max(1, (Number(state.vps.holeCount) || 10) - 1);
-      renderVariantPickerSheet();
+      if ($('vps-hole-input')) $('vps-hole-input').value = String(state.vps.holeCount);
+      syncVpsLiveDisplays();
     });
+    const holeInp = $('vps-hole-input');
+    if (holeInp) {
+      holeInp.addEventListener('focus', () => holeInp.select());
+      holeInp.addEventListener('input', () => {
+        const v = Math.max(1, Math.min(50, AbanData.parseAmount(holeInp.value) || 1));
+        state.vps.holeCount = v;
+        syncVpsLiveDisplays();
+      });
+    }
+
+    // Editable rate input (live updates unit price & totals!)
+    const rateInp = $('vps-rate-input');
+    if (rateInp) {
+      rateInp.addEventListener('focus', () => rateInp.select());
+      rateInp.addEventListener('input', () => {
+        state.vps.rateOverride = Math.max(0, AbanData.parseAmount(rateInp.value));
+        syncVpsLiveDisplays();
+      });
+    }
+
+    // Qty +/- & direct numeric input (select on focus)
     $('vps-qty-inc')?.addEventListener('click', () => {
       state.vps.qty = (Number(state.vps.qty) || 1) + 1;
-      renderVariantPickerSheet();
+      if ($('vps-qty-input')) $('vps-qty-input').value = String(state.vps.qty);
+      syncVpsLiveDisplays();
     });
     $('vps-qty-dec')?.addEventListener('click', () => {
       state.vps.qty = Math.max(1, (Number(state.vps.qty) || 1) - 1);
-      renderVariantPickerSheet();
+      if ($('vps-qty-input')) $('vps-qty-input').value = String(state.vps.qty);
+      syncVpsLiveDisplays();
     });
+    const qtyInp = $('vps-qty-input');
+    if (qtyInp) {
+      qtyInp.addEventListener('focus', () => qtyInp.select());
+      qtyInp.addEventListener('input', () => {
+        const v = Math.max(1, AbanData.parseAmount(qtyInp.value) || 1);
+        state.vps.qty = v;
+        syncVpsLiveDisplays();
+      });
+    }
+
+    // Discount presets & decimal input
+    body.querySelectorAll('[data-vps-disc-preset]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const p = Number(btn.getAttribute('data-vps-disc-preset')) || 0;
+        state.vps.discountPercent = state.vps.discountPercent === p ? 0 : p;
+        if ($('vps-disc-input')) $('vps-disc-input').value = String(state.vps.discountPercent);
+        syncVpsLiveDisplays();
+      });
+    });
+    const discInp = $('vps-disc-input');
+    if (discInp) {
+      discInp.addEventListener('focus', () => discInp.select());
+      discInp.addEventListener('input', () => {
+        state.vps.discountPercent = parseDecimalPercent(discInp.value);
+        syncVpsLiveDisplays();
+      });
+    }
   }
 
   function renderInvoiceItemPicker() {
@@ -691,6 +866,45 @@
         openVariantPickerSheet(btn.getAttribute('data-open-vps'));
       });
     });
+  }
+
+  function syncInvoiceTotalsUI() {
+    let totalQty = 0;
+    let grandTotal = 0;
+    let hasDiscount = false;
+    state.invoice.lines.forEach((ln, idx) => {
+      const f = computeLineFinancials(ln);
+      totalQty += f.qty;
+      grandTotal += f.lineTotal;
+      if (f.discountAmount > 0) hasDiscount = true;
+
+      const rowTotEl = document.querySelector(`[data-line-final-total="${idx}"]`);
+      if (rowTotEl) rowTotEl.textContent = AbanData.formatToman(f.lineTotal);
+      const discBadge = document.querySelector(`[data-line-disc-badge="${idx}"]`);
+      if (discBadge) {
+        if (f.discountAmount > 0) {
+          discBadge.textContent = `-${AbanData.formatToman(f.discountAmount)}`;
+          discBadge.classList.remove('hidden');
+        } else {
+          discBadge.classList.add('hidden');
+        }
+      }
+      document.querySelectorAll(`[data-line-disc-preset="${idx}"]`).forEach((btn) => {
+        const p = Number(btn.getAttribute('data-pct'));
+        btn.classList.toggle('active', f.discountPercent === p);
+      });
+    });
+
+    if ($('invoice-total-qty-label')) {
+      $('invoice-total-qty-label').textContent = `تعداد کل: ${AbanData.toPersianDigits(totalQty)} عدد`;
+    }
+    const stickyLbl = document.querySelector('.invoice-sticky-total span');
+    if (stickyLbl) {
+      stickyLbl.textContent = hasDiscount ? 'جمع کل پس از تخفیف:' : 'جمع کل فاکتور:';
+    }
+    if ($('invoice-grand-total')) {
+      $('invoice-grand-total').textContent = AbanData.formatToman(grandTotal);
+    }
   }
 
   function renderInvoiceBuilder() {
@@ -743,35 +957,84 @@
     } else {
       linesEl.innerHTML = state.invoice.lines
         .map((ln, idx) => {
-          const rowTotal = ln.qty * ln.unitPrice;
+          const f = computeLineFinancials(ln);
           const holeBreakdown = ln.holeCount > 0 && ln.ratePerHole > 0
             ? ` (${AbanData.toPersianDigits(ln.holeCount)} حفره × ${AbanData.formatNumber(ln.ratePerHole)})`
             : '';
           return `
-            <div class="inv-line-row">
-              <div class="inv-line-info">
-                <strong>${escapeHtml(ln.itemName)}</strong>
-                <span class="inv-line-unit-price">قیمت واحد: ${AbanData.formatToman(ln.unitPrice)}${holeBreakdown}</span>
-              </div>
-              <div class="inv-line-controls">
-                <div class="qty-stepper">
-                  <button type="button" class="qty-stepper-btn" data-qty-inc="${idx}" aria-label="افزایش تعداد">+</button>
-                  <span class="qty-stepper-val">${AbanData.toPersianDigits(ln.qty)} عدد</span>
-                  <button type="button" class="qty-stepper-btn" data-qty-dec="${idx}" aria-label="کاهش تعداد">−</button>
+            <div class="inv-line-card-row">
+              <div class="inv-line-top">
+                <div class="inv-line-info">
+                  <strong>${escapeHtml(ln.itemName)}</strong>
+                  <span class="inv-line-unit-price">قیمت واحد: ${AbanData.formatToman(f.unitPrice)}${holeBreakdown}</span>
                 </div>
-                <span class="inv-line-total">${AbanData.formatToman(rowTotal)}</span>
+                <button type="button" class="icon-mini-btn" data-remove-line="${idx}" title="حذف ردیف" aria-label="حذف ردیف">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                    <line x1="18" y1="6" x2="6" y2="18"></line>
+                    <line x1="6" y1="6" x2="18" y2="18"></line>
+                  </svg>
+                </button>
+              </div>
+
+              <div class="inv-line-bottom">
+                <div class="inv-line-ctrl-group">
+                  <span class="inv-ctrl-caption">تعداد</span>
+                  <div class="qty-stepper">
+                    <button type="button" class="qty-stepper-btn" data-qty-inc="${idx}" aria-label="افزایش تعداد">+</button>
+                    <div class="qty-stepper-input-wrap">
+                      <input type="text" inputmode="numeric" class="qty-stepper-input" data-qty-input="${idx}" value="${f.qty}" aria-label="تعداد ${escapeHtml(ln.itemName)}" />
+                      <span class="qty-stepper-unit">عدد</span>
+                    </div>
+                    <button type="button" class="qty-stepper-btn" data-qty-dec="${idx}" aria-label="کاهش تعداد">−</button>
+                  </div>
+                </div>
+
+                <div class="inv-line-ctrl-group">
+                  <span class="inv-ctrl-caption">تخفیف ٪</span>
+                  <div class="inv-disc-inline-box">
+                    <input type="text" inputmode="decimal" class="inv-disc-input" data-disc-input="${idx}" value="${f.discountPercent || 0}" aria-label="درصد تخفیف ${escapeHtml(ln.itemName)}" />
+                    <span class="qty-stepper-unit">٪</span>
+                  </div>
+                </div>
+
+                <div class="inv-line-final-col">
+                  <span class="inv-ctrl-caption">مبلغ نهایی:</span>
+                  <span class="inv-disc-badge ${f.discountAmount > 0 ? '' : 'hidden'}" data-line-disc-badge="${idx}">-${AbanData.formatToman(f.discountAmount)}</span>
+                  <span class="inv-line-total" data-line-final-total="${idx}">${AbanData.formatToman(f.lineTotal)}</span>
+                </div>
+              </div>
+
+              <div class="inv-line-disc-presets">
+                ${[5, 10, 15]
+                  .map(
+                    (p) => `
+                  <button type="button" class="vps-disc-pill ${f.discountPercent === p ? 'active' : ''}" data-line-disc-preset="${idx}" data-pct="${p}">
+                    ${AbanData.toPersianDigits(p)}٪
+                  </button>`
+                  )
+                  .join('')}
               </div>
             </div>
           `;
         })
         .join('');
 
+      linesEl.querySelectorAll('[data-remove-line]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const idx = Number(btn.getAttribute('data-remove-line'));
+          state.invoice.lines.splice(idx, 1);
+          renderInvoiceBuilder();
+        });
+      });
+
       linesEl.querySelectorAll('[data-qty-inc]').forEach((btn) => {
         btn.addEventListener('click', () => {
           const idx = Number(btn.getAttribute('data-qty-inc'));
           if (state.invoice.lines[idx]) {
-            state.invoice.lines[idx].qty += 1;
-            renderInvoiceBuilder();
+            state.invoice.lines[idx].qty = (Number(state.invoice.lines[idx].qty) || 1) + 1;
+            const inp = linesEl.querySelector(`[data-qty-input="${idx}"]`);
+            if (inp) inp.value = String(state.invoice.lines[idx].qty);
+            syncInvoiceTotalsUI();
           }
         });
       });
@@ -782,22 +1045,52 @@
           if (!state.invoice.lines[idx]) return;
           if (state.invoice.lines[idx].qty > 1) {
             state.invoice.lines[idx].qty -= 1;
+            const inp = linesEl.querySelector(`[data-qty-input="${idx}"]`);
+            if (inp) inp.value = String(state.invoice.lines[idx].qty);
+            syncInvoiceTotalsUI();
           } else {
             state.invoice.lines.splice(idx, 1);
+            renderInvoiceBuilder();
           }
-          renderInvoiceBuilder();
+        });
+      });
+
+      linesEl.querySelectorAll('[data-qty-input]').forEach((inp) => {
+        inp.addEventListener('focus', () => inp.select());
+        inp.addEventListener('input', () => {
+          const idx = Number(inp.getAttribute('data-qty-input'));
+          if (!state.invoice.lines[idx]) return;
+          const v = Math.max(1, AbanData.parseAmount(inp.value) || 1);
+          state.invoice.lines[idx].qty = v;
+          syncInvoiceTotalsUI();
+        });
+      });
+
+      linesEl.querySelectorAll('[data-disc-input]').forEach((inp) => {
+        inp.addEventListener('focus', () => inp.select());
+        inp.addEventListener('input', () => {
+          const idx = Number(inp.getAttribute('data-disc-input'));
+          if (!state.invoice.lines[idx]) return;
+          state.invoice.lines[idx].discountPercent = parseDecimalPercent(inp.value);
+          syncInvoiceTotalsUI();
+        });
+      });
+
+      linesEl.querySelectorAll('[data-line-disc-preset]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const idx = Number(btn.getAttribute('data-line-disc-preset'));
+          const p = Number(btn.getAttribute('data-pct')) || 0;
+          if (!state.invoice.lines[idx]) return;
+          const cur = Number(state.invoice.lines[idx].discountPercent) || 0;
+          state.invoice.lines[idx].discountPercent = cur === p ? 0 : p;
+          const inp = linesEl.querySelector(`[data-disc-input="${idx}"]`);
+          if (inp) inp.value = String(state.invoice.lines[idx].discountPercent);
+          syncInvoiceTotalsUI();
         });
       });
     }
 
-    const totalQty = state.invoice.lines.reduce((s, l) => s + l.qty, 0);
-    const grandTotal = state.invoice.lines.reduce((s, l) => s + l.qty * l.unitPrice, 0);
-    if ($('invoice-total-qty-label')) {
-      $('invoice-total-qty-label').textContent = `تعداد کل: ${AbanData.toPersianDigits(totalQty)} عدد`;
-    }
-    if ($('invoice-grand-total')) {
-      $('invoice-grand-total').textContent = AbanData.formatToman(grandTotal);
-    }
+    syncInvoiceTotalsUI();
   }
 
   // =========================================================================
@@ -1252,19 +1545,26 @@
         $('invoice-item-picker')?.classList.remove('hidden');
         return;
       }
-      const totalAmount = state.invoice.lines.reduce((s, l) => s + l.qty * l.unitPrice, 0);
+      const computedLines = state.invoice.lines.map((l) => {
+        const f = computeLineFinancials(l);
+        return {
+          name: l.itemName,
+          qty: f.qty,
+          unit: 'عدد',
+          unitPrice: f.unitPrice,
+          grossTotal: f.grossTotal,
+          discountPercent: f.discountPercent,
+          discountAmount: f.discountAmount,
+          lineTotal: f.lineTotal
+        };
+      });
+      const totalAmount = computedLines.reduce((s, l) => s + l.lineTotal, 0);
       openOfficialPdfModal({
         invoiceNo: state.invoice.invoiceNumber,
         date: AbanData.getTodayJalali(),
         customerCode: cust['کد مشتری'],
         customerName: cust['نام مشتری'],
-        lines: state.invoice.lines.map((l) => ({
-          name: l.itemName,
-          qty: l.qty,
-          unit: 'عدد',
-          unitPrice: l.unitPrice,
-          lineTotal: l.qty * l.unitPrice
-        })),
+        lines: computedLines,
         totalAmount,
         alreadyRecorded: false
       });
@@ -1430,26 +1730,24 @@
 
     // Variant Picker Bottom Sheet confirm & backdrop
     $('btn-vps-add-to-invoice')?.addEventListener('click', () => {
-      const item = state.items.find((i) => i['کد کالا'] === state.vps.productCode);
-      if (!item) return;
-      const name = item['نام کالا / خدمات'];
-      const basePrice = AbanData.parseAmount(item['قیمت واحد (تومان)']);
-      const variants = AbanData.getVariantsForProduct(name);
-      const isCollector = AbanData.isCollectorProduct(name);
+      const m = computeVpsMath();
+      if (!m.item) return;
+      if (m.unitPrice <= 0) {
+        showToast('لطفاً نرخ معتبر وارد کنید', 'error');
+        return;
+      }
+      const variants = AbanData.getVariantsForProduct(m.name);
       const activeVar = variants.find((v) => v.id === state.vps.variantId) || variants[0];
-      const rate = activeVar ? AbanData.parseAmount(activeVar.price) : basePrice;
-      const holes = isCollector ? Math.max(1, Number(state.vps.holeCount) || 10) : 0;
-      const qty = Math.max(1, Number(state.vps.qty) || 1);
-      const unitPrice = isCollector ? rate * holes : rate;
 
       addLineToInvoice({
         itemCode: state.vps.productCode,
-        baseName: name,
+        baseName: m.name,
         variantLabel: activeVar ? activeVar.label : '',
-        holeCount: holes,
-        ratePerHole: isCollector ? rate : 0,
-        unitPrice,
-        qty
+        holeCount: m.holes,
+        ratePerHole: m.isCollector ? m.rate : 0,
+        unitPrice: m.unitPrice,
+        qty: m.qty,
+        discountPercent: m.discountPercent
       });
 
       closeModal('variant-picker-sheet');
@@ -1505,6 +1803,7 @@
           customPrice: Boolean(l.variantLabel || l.holeCount > 0 || l.priceOverridden),
           unit: 'عدد',
           unitPrice: AbanData.parseAmount(l.unitPrice),
+          discountPercent: Math.min(100, Math.max(0, Number(l.discountPercent) || 0)),
           qty: Math.max(1, Number(l.qty ?? l.totalQty ?? 1) || 1)
         }));
       }

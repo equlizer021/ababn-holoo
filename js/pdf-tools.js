@@ -294,18 +294,30 @@
           : baseName;
       const qty = Math.max(1, Number(ln.qty ?? ln.totalQty ?? 1) || 1);
       const unitPrice = parseAmountSafe(ln.unitPrice);
-      const lineTotal = parseAmountSafe(ln.lineTotal ?? ln.rowTotal ?? (qty * unitPrice));
+      const grossTotal = qty * unitPrice;
+      const discountPercent = Math.min(100, Math.max(0, Number(ln.discountPercent ?? ln.discount_percent ?? 0) || 0));
+      const discountAmount = discountPercent > 0
+        ? Math.round((grossTotal * discountPercent) / 100)
+        : Math.max(0, parseAmountSafe(ln.discountAmount ?? 0));
+      const computedLineTotal = Math.max(0, grossTotal - discountAmount);
+      const lineTotal = discountAmount > 0 ? computedLineTotal : (parseAmountSafe(ln.lineTotal ?? ln.rowTotal ?? computedLineTotal));
       return {
         rowNo: idx + 1,
         name,
         qty,
         unit: 'عدد',
         unitPrice,
+        grossTotal,
+        discountPercent,
+        discountAmount,
         lineTotal
       };
     });
+    const hasAnyDiscount = lines.some((l) => l.discountPercent > 0 || l.discountAmount > 0);
+    const subtotalBeforeDiscount = lines.reduce((s, l) => s + l.grossTotal, 0);
+    const totalDiscount = lines.reduce((s, l) => s + l.discountAmount, 0);
     const computedSum = lines.reduce((s, l) => s + l.lineTotal, 0);
-    const totalAmount = parseAmountSafe(invoice.totalAmount) || computedSum;
+    const totalAmount = hasAnyDiscount ? computedSum : (parseAmountSafe(invoice.totalAmount) || computedSum);
     return {
       invNoFa,
       rawNo: toLatinDigits(rawNo || '1103'),
@@ -313,9 +325,19 @@
       cleanBuyer,
       note,
       lines,
+      hasAnyDiscount,
+      subtotalBeforeDiscount,
+      totalDiscount,
       totalAmount,
       logoSrc: invoice.logoSrc || 'assets/logo.png'
     };
+  }
+
+  function formatDiscountPercentFa(pct) {
+    const n = Number(pct || 0);
+    if (n <= 0) return '—';
+    const str = Number.isInteger(n) ? String(n) : String(Number(n.toFixed(2)));
+    return `${toPersianDigits(str)}٪`;
   }
 
   function buildInvoicePrintHtml(invoice = {}) {
@@ -333,12 +355,13 @@
             <td class="c-center">${formatFaNum(ln.qty)}</td>
             <td class="c-center">عدد</td>
             <td class="c-num">${formatFaNum(ln.unitPrice)}</td>
+            ${d.hasAnyDiscount ? `<td class="c-center">${formatDiscountPercentFa(ln.discountPercent)}</td>` : ''}
             <td class="c-num c-bold">${formatFaNum(ln.lineTotal)}</td>
           </tr>`;
       } else {
         rowsHtml += `
           <tr class="empty-ruled-row">
-            <td>&nbsp;</td><td></td><td></td><td></td><td></td><td></td>
+            <td>&nbsp;</td><td></td><td></td><td></td><td></td>${d.hasAnyDiscount ? '<td></td>' : ''}<td></td>
           </tr>`;
       }
     }
@@ -470,6 +493,19 @@
             color: #475569;
             flex: 1;
           }
+          .aban-a4-totals-stack {
+            display: flex;
+            flex-direction: column;
+            align-items: flex-end;
+            gap: 5px;
+            margin-right: auto;
+          }
+          .aban-a4-subtotal-line {
+            font-size: 12.5px;
+            font-weight: 600;
+            color: #475569;
+            white-space: nowrap;
+          }
           .aban-a4-total-box {
             border: 1.5px solid #1F5F7A;
             background: #F0F7FA;
@@ -478,7 +514,7 @@
             font-size: 13.5px;
             font-weight: 800;
             color: #0F172A;
-            margin-right: auto;
+            margin-top: 3px;
             white-space: nowrap;
           }
           .aban-a4-total-box span {
@@ -531,12 +567,13 @@
             <table class="aban-a4-table">
               <thead>
                 <tr>
-                  <th style="width:48px;">ردیف</th>
+                  <th style="width:44px;">ردیف</th>
                   <th class="c-right">شرح کالا</th>
-                  <th style="width:68px;">تعداد</th>
-                  <th style="width:64px;">واحد</th>
-                  <th style="width:135px;">قیمت واحد (تومان)</th>
-                  <th style="width:145px;">مبلغ کل (تومان)</th>
+                  <th style="width:62px;">تعداد</th>
+                  <th style="width:58px;">واحد</th>
+                  <th style="width:128px;">قیمت واحد (تومان)</th>
+                  ${d.hasAnyDiscount ? '<th style="width:66px;">تخفیف</th>' : ''}
+                  <th style="width:136px;">مبلغ کل (تومان)</th>
                 </tr>
               </thead>
               <tbody>
@@ -547,8 +584,14 @@
 
           <div class="aban-a4-footer-row">
             <div class="aban-a4-note">${d.note ? `توضیحات: ${escapeHtml(d.note)}` : ''}</div>
-            <div class="aban-a4-total-box">
-              جمع کل قابل پرداخت: <span>${formatFaNum(d.totalAmount)} تومان</span>
+            <div class="aban-a4-totals-stack">
+              ${d.hasAnyDiscount ? `
+                <div class="aban-a4-subtotal-line">جمع قبل از تخفیف: ${formatFaNum(d.subtotalBeforeDiscount)} تومان</div>
+                <div class="aban-a4-subtotal-line">مجموع تخفیف: ${formatFaNum(d.totalDiscount)} تومان</div>
+              ` : ''}
+              <div class="aban-a4-total-box">
+                جمع کل قابل پرداخت: <span>${formatFaNum(d.totalAmount)} تومان</span>
+              </div>
             </div>
           </div>
 
@@ -661,10 +704,13 @@
       ctx.restore();
     }
 
-    // RTL 6-Column Table
-    // Columns from right to left: ردیف (78), شرح کالا (flex), تعداد (110), واحد (100), قیمت واحد (220), مبلغ کل (235)
-    const colWidths = [78, boxW - (78 + 110 + 100 + 220 + 235), 110, 100, 220, 235];
-    const headers = ['ردیف', 'شرح کالا', 'تعداد', 'واحد', 'قیمت واحد (تومان)', 'مبلغ کل (تومان)'];
+    // RTL 6-Column or 7-Column (with تخفیف) Table
+    const colWidths = d.hasAnyDiscount
+      ? [70, boxW - (70 + 96 + 90 + 205 + 100 + 220), 96, 90, 205, 100, 220]
+      : [78, boxW - (78 + 110 + 100 + 220 + 235), 110, 100, 220, 235];
+    const headers = d.hasAnyDiscount
+      ? ['ردیف', 'شرح کالا', 'تعداد', 'واحد', 'قیمت واحد (تومان)', 'تخفیف', 'مبلغ کل (تومان)']
+      : ['ردیف', 'شرح کالا', 'تعداد', 'واحد', 'قیمت واحد (تومان)', 'مبلغ کل (تومان)'];
 
     // Header background
     ctx.fillStyle = '#EFF6F9';
@@ -708,18 +754,29 @@
       if (!ln) continue;
 
       let rx = rightX;
-      const vals = [
-        toPersianDigits(ln.rowNo),
-        ln.name,
-        formatFaNum(ln.qty),
-        'عدد',
-        formatFaNum(ln.unitPrice),
-        formatFaNum(ln.lineTotal)
-      ];
+      const vals = d.hasAnyDiscount
+        ? [
+            toPersianDigits(ln.rowNo),
+            ln.name,
+            formatFaNum(ln.qty),
+            'عدد',
+            formatFaNum(ln.unitPrice),
+            formatDiscountPercentFa(ln.discountPercent),
+            formatFaNum(ln.lineTotal)
+          ]
+        : [
+            toPersianDigits(ln.rowNo),
+            ln.name,
+            formatFaNum(ln.qty),
+            'عدد',
+            formatFaNum(ln.unitPrice),
+            formatFaNum(ln.lineTotal)
+          ];
+      const lastColIdx = colWidths.length - 1;
       for (let c = 0; c < colWidths.length; c += 1) {
         const cw = colWidths[c];
         ctx.fillStyle = '#0F172A';
-        ctx.font = (c === 1 || c === 5) ? '700 20px Vazirmatn, Tahoma, sans-serif' : '500 20px Vazirmatn, Tahoma, sans-serif';
+        ctx.font = (c === 1 || c === lastColIdx) ? '700 20px Vazirmatn, Tahoma, sans-serif' : '500 20px Vazirmatn, Tahoma, sans-serif';
         if (c === 1) {
           ctx.textAlign = 'right';
           ctx.fillText(vals[c], rx - 18, ry + 36);
@@ -731,8 +788,16 @@
       }
     }
 
-    // Payable Total Box (Left)
-    const totY = tableTop + tableH + 28;
+    // Payable Total Stack (Left)
+    let totY = tableTop + tableH + 28;
+    if (d.hasAnyDiscount) {
+      ctx.textAlign = 'left';
+      ctx.fillStyle = '#475569';
+      ctx.font = '600 19px Vazirmatn, Tahoma, sans-serif';
+      ctx.fillText(`جمع قبل از تخفیف: ${formatFaNum(d.subtotalBeforeDiscount)} تومان`, leftX, totY + 20);
+      ctx.fillText(`مجموع تخفیف: ${formatFaNum(d.totalDiscount)} تومان`, leftX, totY + 50);
+      totY += 68;
+    }
     const totText = `جمع کل قابل پرداخت: ${formatFaNum(d.totalAmount)} تومان`;
     ctx.font = '800 22px Vazirmatn, Tahoma, sans-serif';
     const totW = Math.max(410, ctx.measureText(totText).width + 54);
