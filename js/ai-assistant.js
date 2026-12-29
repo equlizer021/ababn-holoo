@@ -13,6 +13,8 @@
     isBusy: false,
     isHolding: false,
     holdCancelled: false,
+    holdAttemptId: 0,
+    lastVoiceError: '',
     holdStartX: 0,
     holdStartedAt: 0,
     holdTimerId: null,
@@ -509,7 +511,9 @@
   }
 
   function closeHoldVoiceSheet() {
-    $('hold-voice-backdrop')?.classList.add('hidden');
+    const bd = $('hold-voice-backdrop');
+    bd?.classList.add('hidden');
+    bd?.classList.remove('holding');
     $('hold-voice-sheet')?.classList.add('hidden');
     $('hold-review-box')?.classList.add('hidden');
     $('hold-waveform')?.classList.remove('hidden');
@@ -519,7 +523,8 @@
   }
 
   function showHoldTranscriptReview(transcriptText) {
-    $('hold-voice-backdrop')?.classList.remove('hidden');
+    const bd = $('hold-voice-backdrop');
+    bd?.classList.remove('hidden', 'holding');
     $('hold-voice-sheet')?.classList.remove('hidden', 'cancelling');
     $('hold-waveform')?.classList.add('hidden');
     $('hold-live-transcript')?.classList.add('hidden');
@@ -538,14 +543,18 @@
 
   async function beginHoldRecording(startX = 0, sourceBtn = null) {
     if (aiState.isHolding || aiState.isBusy) return;
+    const attemptId = ++aiState.holdAttemptId;
     aiState.isHolding = true;
     aiState.holdCancelled = false;
+    aiState.lastVoiceError = '';
     aiState.holdStartX = startX;
     aiState.holdStartedAt = Date.now();
     aiState.liveTranscript = '';
 
     sourceBtn?.classList.add('recording');
-    $('hold-voice-backdrop')?.classList.remove('hidden');
+    const bd = $('hold-voice-backdrop');
+    bd?.classList.remove('hidden');
+    bd?.classList.add('holding');
     const sheet = $('hold-voice-sheet');
     sheet?.classList.remove('hidden', 'cancelling');
     $('hold-review-box')?.classList.add('hidden');
@@ -564,12 +573,13 @@
 
     try {
       if (!window.AbanTinyASR) throw new Error('موتور صوتی در دسترس نیست.');
-      await AbanTinyASR.startHoldSession({
+      const startRes = await AbanTinyASR.startHoldSession({
         customers: appState.customers || [],
         onModeChange: (mode) => {
+          if (attemptId !== aiState.holdAttemptId) return;
           const badge = $('hold-engine-badge');
           if (badge) {
-            badge.textContent = mode === 'tinyasr' ? 'TinyASR آفلاین' : 'TinyASR · تشخیص گفتار فارسی';
+            badge.textContent = mode === 'tinyasr' ? 'TinyASR آفلاین' : 'تشخیص گفتار فارسی';
           }
         },
         onStatus: (st) => {
@@ -578,10 +588,16 @@
             if (hintSpan) hintSpan.textContent = 'در حال تکمیل آخرین کلمات جمله...';
           }
         },
+        onError: (msgFa) => {
+          aiState.lastVoiceError = msgFa;
+          window.AbanApp?.showToast(msgFa, 'error');
+        },
         onLevels: (bars) => {
+          if (attemptId !== aiState.holdAttemptId) return;
           renderWaveformBars(bars);
         },
         onPartial: (liveText) => {
+          if (attemptId !== aiState.holdAttemptId) return;
           aiState.liveTranscript = liveText;
           const el = $('hold-live-transcript');
           if (el && !aiState.holdCancelled) {
@@ -589,15 +605,29 @@
           }
         }
       });
+
+      // Race check: user already released finger before startHoldSession finished!
+      if (attemptId !== aiState.holdAttemptId || startRes?.aborted) {
+        if (window.AbanTinyASR) {
+          await AbanTinyASR.stopHoldSession({ cancel: true });
+        }
+        return;
+      }
     } catch (err) {
       console.error('[AbanVoice] beginHoldRecording failed:', err);
-      await finishHoldRecording(true, sourceBtn);
-      window.AbanApp?.showToast('دسترسی به میکروفون امکان‌پذیر نشد', 'error');
+      const errMsg = err?.message || 'دسترسی به میکروفون امکان‌پذیر نشد';
+      aiState.lastVoiceError = errMsg;
+      if (attemptId === aiState.holdAttemptId) {
+        await finishHoldRecording(true, sourceBtn);
+        window.AbanApp?.showToast(errMsg, 'error');
+      }
     }
   }
 
   async function finishHoldRecording(forceCancel = false, sourceBtn = null) {
     if (!aiState.isHolding) return;
+    // Invalidate any still-pending beginHoldRecording async sequence
+    aiState.holdAttemptId += 1;
     const wasCancelled = Boolean(forceCancel || aiState.holdCancelled);
     aiState.isHolding = false;
 
@@ -623,7 +653,9 @@
 
     if (wasCancelled || result.cancelled) {
       closeHoldVoiceSheet();
-      window.AbanApp?.showToast('ضبط صوتی لغو شد', 'info');
+      if (!aiState.lastVoiceError) {
+        window.AbanApp?.showToast('ضبط صوتی لغو شد', 'info');
+      }
       return;
     }
 
@@ -631,8 +663,11 @@
     if (!finalTranscript) {
       closeHoldVoiceSheet();
       openChatSheet();
-      const errDetail = result.errors && result.errors.length ? ` (${result.errors[0]})` : '';
-      window.AbanApp?.showToast(`صدایی تشخیص داده نشد${errDetail}؛ دوباره نگه دارید یا تایپ کنید`, 'info');
+      const errDetail = (result.errors && result.errors[0]) || aiState.lastVoiceError;
+      window.AbanApp?.showToast(
+        errDetail || 'صدایی تشخیص داده نشد؛ دوباره نگه دارید یا تایپ کنید',
+        errDetail ? 'error' : 'info'
+      );
       return;
     }
 
@@ -715,7 +750,8 @@
       activePointerId = null;
       if (triggeredHold) {
         triggeredHold = false;
-        await finishHoldRecording(true, btn);
+        // Preserve recorded text unless user actually swiped left to cancel!
+        await finishHoldRecording(Boolean(aiState.holdCancelled), btn);
       }
     });
   }

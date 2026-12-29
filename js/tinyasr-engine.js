@@ -15,7 +15,7 @@
   const FA_MODEL_BYTES_ESTIMATE = 35815700; // ~34.1 MiB
 
   const OFFICIAL_PRODUCTS_HINT = 'کلکتور، بالاتنه، مغزی، دنباله، تبدیل، درپوش کلکتور، عدد، حفره، اینچ، درصد، تخفیف، فاکتور، تومان';
-  const TAIL_FLUSH_MS = 700;
+  const TAIL_FLUSH_MS = 600;
   const TINYASR_SILENCE_SAMPLES = 5120; // 320ms @ 16kHz trailing silence for clean final-word decode
 
   let worker = null;
@@ -23,6 +23,21 @@
   let modelLoadedInWorker = false;
   let downloadInFlight = null;
   let activeSession = null;
+  let startSeq = 0;
+
+  function translateSpeechErrorFa(code) {
+    const c = String(code || '').toLowerCase();
+    if (c === 'not-allowed' || c === 'service-not-allowed' || c === 'notallowederror') {
+      return 'دسترسی به میکروفون مسدود است؛ لطفاً مجوز میکروفون مرورگر را فعال کنید.';
+    }
+    if (c === 'audio-capture' || c === 'notreadableerror' || c === 'notfounderror') {
+      return 'میکروفون در دسترس نیست یا توسط برنامه دیگری در حال استفاده است.';
+    }
+    if (c === 'network') {
+      return 'خطای شبکه در سرویس تشخیص گفتار؛ اتصال اینترنت را بررسی کنید.';
+    }
+    return c ? `خطای تشخیص گفتار (${c})` : 'خطا در ضبط صدا';
+  }
 
   // Inline WebAssembly Worker source matching dkaraush/tinyasr C-ABI exports
   const WORKER_SOURCE = `
@@ -300,11 +315,14 @@
     onPartial = null,
     onLevels = null,
     onModeChange = null,
-    onStatus = null
+    onStatus = null,
+    onError = null
   } = {}) {
     if (activeSession) {
       await stopHoldSession({ cancel: true });
     }
+
+    const mySeq = ++startSeq;
 
     const customerNames = (Array.isArray(customers) ? customers : [])
       .slice(0, 60)
@@ -318,6 +336,7 @@
     let processor = null;
     let source = null;
     let rafId = null;
+    let simWaveTimer = null;
     let speechRec = null;
     let mediaRecorder = null;
     const recordedBlobs = [];
@@ -331,11 +350,21 @@
     let accumulatedWebSpeech = '';
     let webSpeechFinal = '';
     let webSpeechInterim = '';
+    let lastSpeechActivityAt = 0;
     let isStopping = false;
     let isCancelled = false;
     let currentText = '';
     let engineMode = 'webspeech';
     const sessionErrors = [];
+
+    function reportError(rawCode, fallbackMsg) {
+      const msgFa = translateSpeechErrorFa(rawCode) || fallbackMsg || 'خطا در ضبط صدا';
+      sessionErrors.push(msgFa);
+      console.warn('[AbanVoice]', rawCode, msgFa);
+      if (typeof onError === 'function') {
+        try { onError(msgFa, rawCode); } catch (e) {}
+      }
+    }
 
     function mergeTextSegments(a, b) {
       const left = String(a || '').trim();
@@ -347,34 +376,64 @@
       return `${left} ${right}`.replace(/\s+/g, ' ').trim();
     }
 
-    // Check if TinyASR 34MB offline model is already cached -> boot immediately
+    // 1. Decide engine BEFORE touching hardware mic to avoid Android Chrome getUserMedia + SpeechRecognition conflict!
+    const SR = globalScope.SpeechRecognition || globalScope.webkitSpeechRecognition;
     const cached = await isModelCached();
+    if (mySeq !== startSeq) {
+      return { ok: false, aborted: true, mode: 'none' };
+    }
+
     if (cached) {
       try {
         await ensureWorkerLoaded();
+        if (mySeq !== startSeq) return { ok: false, aborted: true, mode: 'none' };
         engineMode = 'tinyasr';
       } catch (e) {
-        sessionErrors.push(`TinyASR init fallback: ${e?.message || e}`);
-        console.warn('[AbanVoice] TinyASR init fallback:', e);
-        engineMode = 'webspeech';
+        reportError('tinyasr-init', e?.message);
+        engineMode = SR ? 'webspeech' : 'mediarecorder';
       }
+    } else {
+      engineMode = SR ? 'webspeech' : 'mediarecorder';
     }
 
     if (onModeChange) onModeChange(engineMode);
 
-    // Acquire microphone for waveform + TinyASR PCM / fallback blob
-    if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
-      stream = await navigator.mediaDevices.getUserMedia({
-        audio: engineMode === 'tinyasr'
-          ? { echoCancellation: false, noiseSuppression: false, autoGainControl: false }
-          : { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
-      });
+    // 2. Acquire getUserMedia ONLY for TinyASR or MediaRecorder (NEVER alongside Web Speech API!)
+    if (engineMode === 'tinyasr' || engineMode === 'mediarecorder') {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        const msg = translateSpeechErrorFa('audio-capture');
+        reportError('audio-capture', msg);
+        throw new Error(msg);
+      }
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          audio: engineMode === 'tinyasr'
+            ? { echoCancellation: false, noiseSuppression: false, autoGainControl: false }
+            : { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
+        });
+      } catch (err) {
+        const code = err?.name || 'not-allowed';
+        const msg = translateSpeechErrorFa(code);
+        reportError(code, msg);
+        throw new Error(msg);
+      }
+
+      // Race check: user released finger while getUserMedia prompt/init was in flight!
+      if (mySeq !== startSeq) {
+        try { stream.getTracks().forEach((t) => t.stop()); } catch (e) {}
+        return { ok: false, aborted: true, mode: engineMode };
+      }
 
       const AudioCtx = globalScope.AudioContext || globalScope.webkitAudioContext;
       if (AudioCtx) {
         audioCtx = new AudioCtx();
         if (audioCtx.state === 'suspended') {
           try { await audioCtx.resume(); } catch (e) {}
+        }
+        if (mySeq !== startSeq) {
+          try { stream.getTracks().forEach((t) => t.stop()); } catch (e) {}
+          try { await audioCtx.close(); } catch (e) {}
+          return { ok: false, aborted: true, mode: engineMode };
         }
         source = audioCtx.createMediaStreamSource(stream);
         analyser = audioCtx.createAnalyser();
@@ -383,7 +442,7 @@
 
         const freqData = new Uint8Array(analyser.frequencyBinCount);
         const pumpLevels = () => {
-          if (!activeSession) return;
+          if (!activeSession || activeSession.seq !== mySeq) return;
           analyser.getByteFrequencyData(freqData);
           if (onLevels) {
             const bars = [];
@@ -399,6 +458,7 @@
       }
     }
 
+    // 3. Start selected STT engine
     if (engineMode === 'tinyasr' && worker && audioCtx && source) {
       committedWords = [];
       partialOpen = [];
@@ -413,7 +473,6 @@
             partialOpen = [];
             partialTail = [];
           } else if (ev.type === 'replace' && Array.isArray(ev.words)) {
-            // Protect against empty replace wiping already-committed start of sentence
             if (ev.words.length > 0 || committedWords.length === 0) {
               committedWords = [...ev.words];
             }
@@ -434,7 +493,6 @@
       worker.onmessage = (ev) => {
         if (ev.data?.type === 'started') {
           workerSessionStarted = true;
-          // Flush any early PCM chunks buffered before worker was ready (prevents first-word loss!)
           while (preStartPcmQueue.length > 0) {
             const chunk = preStartPcmQueue.shift();
             if (chunk && chunk.length) {
@@ -444,8 +502,7 @@
         } else if (ev.data?.type === 'events') {
           updateTinyText(ev.data.events || []);
         } else if (ev.data?.type === 'error') {
-          sessionErrors.push(`TinyASR worker: ${ev.data.message}`);
-          console.warn('[AbanVoice] TinyASR worker error:', ev.data.message);
+          reportError('tinyasr-worker', ev.data.message);
         }
       };
 
@@ -458,11 +515,10 @@
       processor = audioCtx.createScriptProcessor(2048, 1, 1);
       const inRate = audioCtx.sampleRate || 48000;
       processor.onaudioprocess = (e) => {
-        if (!activeSession || activeSession.engineMode !== 'tinyasr') return;
+        if (!activeSession || activeSession.seq !== mySeq || activeSession.engineMode !== 'tinyasr') return;
         const input = e.inputBuffer.getChannelData(0);
         const pcm16k = downsampleTo16k(input, inRate);
         if (!workerSessionStarted) {
-          // Keep up to ~2s of pre-start audio buffered so initial words are never clipped
           if (preStartPcmQueue.length < 32) {
             preStartPcmQueue.push(pcm16k);
           }
@@ -472,95 +528,109 @@
       };
       source.connect(processor);
       processor.connect(audioCtx.destination);
-    } else {
-      // Transparent Fallback: Web Speech API (fa-IR) with continuous accumulation across pauses
-      const SR = globalScope.SpeechRecognition || globalScope.webkitSpeechRecognition;
-      if (SR) {
-        const bootWebSpeech = () => {
-          try {
-            const rec = new SR();
-            rec.lang = 'fa-IR';
-            rec.continuous = true;
-            rec.interimResults = true;
-            rec.maxAlternatives = 1;
-
-            rec.onresult = (event) => {
-              let fin = '';
-              let inter = '';
-              for (let i = 0; i < event.results.length; i += 1) {
-                const seg = event.results[i][0]?.transcript || '';
-                if (event.results[i].isFinal) fin += ' ' + seg;
-                else inter += ' ' + seg;
-              }
-              webSpeechFinal = fin.trim();
-              webSpeechInterim = inter.trim();
-              const combined = mergeTextSegments(
-                accumulatedWebSpeech,
-                mergeTextSegments(webSpeechFinal, webSpeechInterim)
-              );
-              if (combined) {
-                currentText = combined;
-                if (onPartial) onPartial(currentText, 'webspeech');
-              }
-            };
-
-            rec.onerror = (ev) => {
-              const code = ev?.error || 'unknown';
-              if (code !== 'no-speech' && code !== 'aborted') {
-                sessionErrors.push(`WebSpeech error: ${code}`);
-                console.warn('[AbanVoice] WebSpeech error:', code);
-              }
-            };
-
-            rec.onend = () => {
-              // Preserve everything heard before this end event
-              const snap = mergeTextSegments(webSpeechFinal, webSpeechInterim);
-              if (snap) {
-                accumulatedWebSpeech = mergeTextSegments(accumulatedWebSpeech, snap);
-                webSpeechFinal = '';
-                webSpeechInterim = '';
-                currentText = accumulatedWebSpeech;
-                if (onPartial) onPartial(currentText, 'webspeech');
-              }
-              // Auto-restart if user is still holding the button (prevents 0.5s pause from ending capture!)
-              if (!isStopping && !isCancelled && activeSession) {
-                try {
-                  rec.start();
-                } catch (e) {
-                  setTimeout(() => {
-                    if (!isStopping && !isCancelled && activeSession) {
-                      try { rec.start(); } catch (err) {}
-                    }
-                  }, 120);
-                }
-              }
-            };
-
-            speechRec = rec;
-            rec.start();
-          } catch (e) {
-            sessionErrors.push(`WebSpeech start failed: ${e?.message || e}`);
-            console.warn('[AbanVoice] WebSpeech start failed:', e);
-            speechRec = null;
+    } else if (engineMode === 'webspeech' && SR) {
+      // Pure Web Speech API (fa-IR) WITHOUT getUserMedia/MediaRecorder to prevent Android Chrome audio-capture conflict
+      if (onLevels) {
+        let phase = 0;
+        simWaveTimer = setInterval(() => {
+          if (!activeSession || activeSession.seq !== mySeq) return;
+          phase += 0.42;
+          const activeBoost = Date.now() - lastSpeechActivityAt < 900 ? 0.55 : 0.22;
+          const bars = [];
+          for (let i = 0; i < 19; i += 1) {
+            const centerWeight = 1 - Math.abs(i - 9) / 11;
+            const wave = Math.abs(Math.sin(phase + i * 0.55)) * activeBoost * centerWeight;
+            bars.push(Math.max(0.14, Math.min(0.95, 0.16 + wave)));
           }
-        };
-        bootWebSpeech();
+          onLevels(bars);
+        }, 90);
       }
 
-      if (stream && typeof MediaRecorder !== 'undefined') {
+      const bootWebSpeech = () => {
         try {
-          mediaRecorder = new MediaRecorder(stream);
-          mediaRecorder.ondataavailable = (ev) => {
-            if (ev.data && ev.data.size > 0) recordedBlobs.push(ev.data);
+          const rec = new SR();
+          rec.lang = 'fa-IR';
+          rec.continuous = true;
+          rec.interimResults = true;
+          rec.maxAlternatives = 1;
+
+          rec.onspeechstart = () => {
+            lastSpeechActivityAt = Date.now();
           };
-          mediaRecorder.start(250);
+
+          rec.onresult = (event) => {
+            lastSpeechActivityAt = Date.now();
+            let fin = '';
+            let inter = '';
+            for (let i = 0; i < event.results.length; i += 1) {
+              const seg = event.results[i][0]?.transcript || '';
+              if (event.results[i].isFinal) fin += ' ' + seg;
+              else inter += ' ' + seg;
+            }
+            webSpeechFinal = fin.trim();
+            webSpeechInterim = inter.trim();
+            const combined = mergeTextSegments(
+              accumulatedWebSpeech,
+              mergeTextSegments(webSpeechFinal, webSpeechInterim)
+            );
+            if (combined) {
+              currentText = combined;
+              if (onPartial) onPartial(currentText, 'webspeech');
+            }
+          };
+
+          rec.onerror = (ev) => {
+            const code = ev?.error || 'unknown';
+            if (code === 'no-speech' || code === 'aborted') return;
+            reportError(code);
+            // Stop auto-restarting on fatal permission/hardware errors
+            if (code === 'not-allowed' || code === 'service-not-allowed' || code === 'audio-capture') {
+              isStopping = true;
+            }
+          };
+
+          rec.onend = () => {
+            const snap = mergeTextSegments(webSpeechFinal, webSpeechInterim);
+            if (snap) {
+              accumulatedWebSpeech = mergeTextSegments(accumulatedWebSpeech, snap);
+              webSpeechFinal = '';
+              webSpeechInterim = '';
+              currentText = accumulatedWebSpeech;
+              if (onPartial) onPartial(currentText, 'webspeech');
+            }
+            // Controlled auto-restart during pauses while user is still holding button
+            if (!isStopping && !isCancelled && activeSession && activeSession.seq === mySeq) {
+              setTimeout(() => {
+                if (!isStopping && !isCancelled && activeSession && activeSession.seq === mySeq) {
+                  try { rec.start(); } catch (e) {}
+                }
+              }, 90);
+            }
+          };
+
+          speechRec = rec;
+          rec.start();
         } catch (e) {
-          mediaRecorder = null;
+          reportError(e?.name || 'speech-start-error', e?.message);
+          speechRec = null;
         }
+      };
+      bootWebSpeech();
+    } else if (engineMode === 'mediarecorder' && stream && typeof MediaRecorder !== 'undefined') {
+      try {
+        mediaRecorder = new MediaRecorder(stream);
+        mediaRecorder.ondataavailable = (ev) => {
+          if (ev.data && ev.data.size > 0) recordedBlobs.push(ev.data);
+        };
+        mediaRecorder.start(250);
+      } catch (e) {
+        reportError('mediarecorder', e?.message);
+        mediaRecorder = null;
       }
     }
 
     activeSession = {
+      seq: mySeq,
       engineMode,
       customers,
       stream,
@@ -568,6 +638,7 @@
       processor,
       source,
       rafId,
+      simWaveTimer,
       getSpeechRec: () => speechRec,
       mediaRecorder,
       recordedBlobs,
@@ -602,14 +673,17 @@
       }
     };
 
-    return { ok: true, mode: engineMode };
+    return { ok: true, mode: engineMode, seq: mySeq };
   }
 
   async function stopHoldSession({ cancel = false } = {}) {
+    // Invalidate any in-flight startHoldSession immediately to prevent race-condition mic leaks
+    startSeq += 1;
+
     const sess = activeSession;
     if (!sess) return { cancelled: true, text: '', mode: 'none', errors: [] };
 
-    // TAIL FLUSH (700ms): keep capturing trailing words after thumb release before cutting audio!
+    // TAIL FLUSH (600ms): keep capturing trailing words after thumb release before cutting audio!
     if (!cancel) {
       if (typeof sess.onStatus === 'function') {
         try { sess.onStatus('flushing'); } catch (e) {}
@@ -621,6 +695,7 @@
     activeSession = null;
 
     if (sess.rafId) cancelAnimationFrame(sess.rafId);
+    if (sess.simWaveTimer) clearInterval(sess.simWaveTimer);
     if (sess.processor) {
       try { sess.processor.disconnect(); } catch (e) {}
       sess.processor.onaudioprocess = null;
@@ -634,7 +709,7 @@
       await new Promise((resolve) => {
         let done = false;
         const finish = () => { if (!done) { done = true; resolve(); } };
-        const timer = setTimeout(finish, cancel ? 150 : 900);
+        const timer = setTimeout(finish, cancel ? 150 : 850);
         const prevOnEnd = speechRec.onend;
         speechRec.onend = () => {
           if (typeof prevOnEnd === 'function') {
@@ -673,7 +748,6 @@
     }
 
     if (sess.engineMode === 'tinyasr' && worker) {
-      // Push 320ms trailing silence before tinyasr_session_finish so final word is cleanly flushed
       if (!cancel) {
         try {
           const tailSilence = new Float32Array(TINYASR_SILENCE_SAMPLES);
@@ -682,18 +756,25 @@
       }
       const reqId = Date.now();
       await new Promise((resolve) => {
-        const timer = setTimeout(resolve, 1400);
         const prevHandler = worker.onmessage;
+        let settled = false;
+        const cleanupAndResolve = () => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          // ALWAYS restore worker.onmessage even on timeout!
+          worker.onmessage = prevHandler;
+          resolve();
+        };
+        const timer = setTimeout(cleanupAndResolve, 1400);
         worker.onmessage = (ev) => {
           if (ev.data?.type === 'events' && !cancel) {
             sess.updateTinyFromEvents(ev.data.events || []);
           } else if (ev.data?.type === 'finished' && ev.data.reqId === reqId) {
-            clearTimeout(timer);
             if (!cancel && Array.isArray(ev.data.events)) {
               sess.updateTinyFromEvents(ev.data.events);
             }
-            worker.onmessage = prevHandler;
-            resolve();
+            cleanupAndResolve();
           }
         };
         worker.postMessage({ type: 'stop', reqId });
@@ -706,7 +787,6 @@
 
     let finalText = String(sess.getCurrentText() || '').trim();
 
-    // Secondary fallback: if browser lacked SpeechRecognition and Groq key is saved
     if (!finalText && audioBlob && audioBlob.size > 500 && globalScope.AbanAPI && globalScope.AbanAPI.getGroqApiKey && globalScope.AbanAPI.getGroqApiKey()) {
       try {
         finalText = await globalScope.AbanAPI.transcribeAudioWithGroq(audioBlob, 'hold-voice.webm', {
@@ -714,7 +794,7 @@
           items: []
         });
       } catch (e) {
-        sess.sessionErrors.push(`Groq fallback error: ${e?.message || e}`);
+        sess.sessionErrors.push(`خطا در رونویسی صوتی: ${e?.message || e}`);
       }
     }
 
